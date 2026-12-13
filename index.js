@@ -20,7 +20,7 @@ import { randomBytes } from 'node:crypto'
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { createProfileHarness, sessionIdFor } from './relay-harness.mjs'
+import { createProfileHarness, profileInstructions, sessionIdFor } from './relay-harness.mjs'
 import { createRelayServer } from './relay-server.mjs'
 import { validateConfig } from './relay-config.mjs'
 import { installSettings } from './relay-settings.mjs'
@@ -335,6 +335,9 @@ export function apply(ctx, config) {
           path,
           readToken: () => readJson(file)?.token ?? '',
           bridge: {
+            // A remote model sees this endpoint and nothing else, so the sandbox
+            // it is about to run inside is stated here rather than assumed.
+            instructions: profileInstructions({ title: profile.title ?? profile.name, cwd: profile.cwd, access: profile.access }),
             listTools: () => harness.listTools(),
             callTool: (tool, args, signal) => harness.callTool(tool, args, signal),
             stats: () => harness.stats(),

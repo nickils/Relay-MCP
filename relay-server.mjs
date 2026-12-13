@@ -19,6 +19,8 @@ import { readFileSync } from 'node:fs'
 const PROTOCOL_VERSION = '2025-06-18'
 const MAX_BODY_BYTES = 8 * 1024 * 1024
 const DEFAULT_REQUEST_TIMEOUT_MS = 900_000
+const DEFAULT_INSTRUCTIONS = 'DeepSeek Harness tools, relayed. Call tools/list, then tools/call with a name it returned. '
+  + 'Every call runs through Harness execution, so approvals, workspace scope and logging apply.'
 
 const json = (res, status, payload, extraHeaders = {}) => {
   const body = payload === undefined ? '' : JSON.stringify(payload)
@@ -75,8 +77,9 @@ export function createRelayServer(options) {
             protocolVersion: PROTOCOL_VERSION,
             capabilities: { tools: { listChanged: false } },
             serverInfo: { name: 'relay-mcp', version: '0.2.0' },
-            instructions: 'DeepSeek Harness tools, relayed. Call tools/list, then tools/call with a name it returned. '
-              + 'Every call runs through Harness execution, so approvals, workspace scope and logging apply.',
+            // The bridge states the sandbox this profile actually runs under; a Host
+            // that supplies nothing still gets a truthful minimum.
+            instructions: route.bridge.instructions ?? DEFAULT_INSTRUCTIONS,
           },
         }
 

@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { DEFAULT_EXCLUDE, createProfileHarness, sessionIdFor } from '../relay-harness.mjs'
+import { DEFAULT_EXCLUDE, createProfileHarness, profileInstructions, sessionIdFor } from '../relay-harness.mjs'
 
 /** A fake Cordis Host: enough shape to exercise the adapter without the app. */
 function harnessStub({ resumeFails = true, existingAgent } = {}) {
@@ -47,6 +47,18 @@ function harnessStub({ resumeFails = true, existingAgent } = {}) {
 }
 
 describe('createProfileHarness', () => {
+  it('tells the remote agent what the sandbox around it allows', () => {
+    const confined = profileInstructions({ title: 'work', cwd: 'C:\\work', access: 'workspace-write' })
+    assert.match(confined, /workspace-write/)
+    assert.match(confined, /C:\\work/)
+    // The escalation is the one thing a remote model cannot discover from a schema alone.
+    assert.match(confined, /sandbox_permissions/)
+    assert.match(confined, /justification/)
+
+    assert.match(profileInstructions({ access: 'read-only', cwd: 'C:\\w' }), /read-only/)
+    assert.match(profileInstructions({ access: 'danger-full-access' }), /unrestricted/)
+  })
+
   it('derives a stable session id from the profile id', () => {
     assert.equal(sessionIdFor('main'), 'relay-main')
     assert.equal(sessionIdFor('work-agent'), 'relay-work-agent')

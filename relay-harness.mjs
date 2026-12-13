@@ -28,6 +28,47 @@
 export const sessionIdFor = (profileId) => `relay-${profileId}`
 
 /**
+ * What a remote agent needs to know about the ground it stands on.
+ *
+ * A local Harness states the sandbox in its own system prompt; a remote model
+ * never sees that prompt, only this endpoint. Without it, "the command failed"
+ * and "the sandbox refused this" look identical — a bare `exit code: 1` with no
+ * output is what a refusal looks like — so the remote agent never asks for the
+ * one escalation a human can actually grant, and the work just stops.
+ *
+ * Stated as policy, never as a promise: the escalation is one shot, and it is
+ * the human's call whether to give it.
+ *
+ * @param {{ title?: string, cwd?: string, access?: string }} profile
+ * @returns {string} instructions for the MCP initialize result
+ */
+export function profileInstructions(profile = {}) {
+  const { title, cwd, access } = profile
+  const where = typeof cwd === 'string' && cwd !== '' ? cwd : 'the session workspace'
+  const name = typeof title === 'string' && title !== '' ? title : 'this profile'
+  const sandbox = access === 'read-only'
+    ? `read-only — every write and every process launch is refused, and only ${where} can be read`
+    : access === 'danger-full-access'
+      ? 'unrestricted — no sandbox is in force, so nothing is refused on those grounds'
+      : `workspace-write — inside ${where} is free; writes elsewhere, process launches and anything `
+        + 'the sandbox cannot confine are refused'
+  return [
+    'DeepSeek Harness tools, relayed. Call tools/list, then tools/call with a name it returned.',
+    'Every call runs through Harness execution, so approvals, workspace scope and logging apply.',
+    '',
+    `Sandbox on "${name}" (${where}): ${sandbox}.`,
+    'A refusal usually reaches you as a bare non-zero exit with no output, not as an explanation —',
+    'do not read that as a broken tool, and do not look for a way around it.',
+    '',
+    'To ask the human for one-shot wider access, repeat the exact same call once with',
+    '`sandbox_permissions` ("workspace-write" or "danger-full-access") and a one-sentence',
+    '`justification` they will read next to the prompt. The grant covers that one call only.',
+    'The prompt appears in the Harness window that has this chat open, so name that chat when you',
+    'ask; with no Harness window open the request fails closed and the call errors.',
+  ].join('\n')
+}
+
+/**
  * How long a burst stays open after its last call. A remote agent thinks
  * between calls, so closing on the first gap would split one piece of work into
  * many turns; closing too late would leave a chat looking busy when it is not.

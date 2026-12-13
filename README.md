@@ -194,6 +194,28 @@ refused, including a local process without the page's credential, because `revea
 The page itself never sees a token until you press
 **Show token**, and **New token** mints a replacement that takes effect on the next request.
 
+## Sandbox and approvals
+
+A profile runs under a Harness sandbox, and the sandbox is not advice: a command that reaches
+outside its `cwd` is refused. Under `workspace-write` that covers writes elsewhere, process
+launches, and anything the sandbox cannot confine — and the refusal usually arrives as a bare
+non-zero exit with no output, which reads like a broken tool rather than a boundary.
+
+What makes it grantable is `sandbox_permissions` on the call itself. Retrying the *same* call once
+with `sandbox_permissions` (`workspace-write` or `danger-full-access`) and a `justification`
+raises a Harness approval request, and the human answers it in the Relay chat: the ordinary
+approval card takes the composer's place, which is why a Relay chat's own composer is inert. The
+grant covers that one call; nothing widens for later ones.
+
+A remote model cannot infer any of that from a tool schema, so the endpoint's `initialize` result
+says it in `instructions` — the sandbox in force, the `cwd` it applies to, and how to ask. Two
+limits come from the Host rather than from this plugin:
+
+- the request is answered by a browser holding that chat open. With no Harness window on it the
+  request fails closed at once, so the call errors instead of hanging.
+- the session's `approval/policy` decides first: `never` rejects every ask without prompting.
+  `/permission <preset>` in the Harness UI sets the preset and that policy together.
+
 ## Security model
 
 - Listener binds `127.0.0.1` only. Publishing is the relay's job, not this plugin's.
@@ -207,8 +229,8 @@ The page itself never sees a token until you press
 ## Current state
 
 Working: bearer-gated endpoint, profile Sessions with resume, turn mode, a composer that is closed for
-Relay chats, per-profile access with a working escalation ladder, profile management from Settings,
-one public path per profile, per-profile exclusions, 66 tests.
+Relay chats, per-profile access with the escalation ladder stated to the remote agent, profile
+management from Settings, one public path per profile, per-profile exclusions, 73 tests.
 
 Not built yet: the model-picker marker, and removing Archive / Fork / Rename from a Relay chat's sidebar
 menu — those are built-in `ui-workspace` contributions a plugin cannot take away.

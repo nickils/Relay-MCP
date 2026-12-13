@@ -56,6 +56,18 @@ describe('relay-server', () => {
     assert.equal(res.json.result.protocolVersion, '2025-06-18')
     assert.equal(res.json.result.serverInfo.name, 'relay-mcp')
     assert.equal(res.json.result.capabilities.tools.listChanged, false)
+    // No instructions on the bridge: the transport states the truthful minimum.
+    assert.match(res.json.result.instructions, /tools\/list/)
+  })
+
+  it('states the sandbox the bridge declares, so a remote agent knows its bounds', async () => {
+    bridge.instructions = 'Sandbox on "work" (C:\\w): workspace-write.'
+    try {
+      const res = await post({ jsonrpc: '2.0', id: 6, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } } })
+      assert.equal(res.json.result.instructions, 'Sandbox on "work" (C:\\w): workspace-write.')
+    } finally {
+      delete bridge.instructions
+    }
   })
 
   it('lists the registry tools with their schemas intact', async () => {
