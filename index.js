@@ -186,7 +186,8 @@ export function apply(ctx, config) {
   // injected child fiber because the web server is optional: a Host without a
   // GUI still serves relayed tools, it just has no page to manage profiles.
   ctx.inject(['webServer'], (appCtx) => {
-    appCtx.effect(() => installSettings(appCtx, {
+    appCtx.effect(() => installSettings({
+      webServer: appCtx.get('webServer'),
       config: () => settings,
       describe,
       save,

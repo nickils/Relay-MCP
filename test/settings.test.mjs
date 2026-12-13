@@ -19,15 +19,6 @@ function makeWebServer() {
   }
 }
 
-/** The smallest Host context the settings API needs: no injectable services. */
-function makeCtx(webServer) {
-  return {
-    // Absent on purpose: the API must still mount and fall back to its own
-    // loopback check instead of throwing on a Host without the gateway.
-    get: (name) => (name === 'webServer' ? webServer : undefined),
-  }
-}
-
 /** A request the route can iterate, with the headers and socket a browser sends. */
 function makeRequest(method, body, overrides = {}) {
   const text = body === undefined ? '' : JSON.stringify(body)
@@ -71,7 +62,9 @@ function mount(overrides = {}) {
   const saved = []
   const forgotten = []
   const archived = []
+  const webServer = makeWebServer()
   const hooks = {
+    webServer,
     config: () => state,
     describe: (id) => ({
       sessionId: `relay-${id}`,
@@ -94,8 +87,7 @@ function mount(overrides = {}) {
     archive: async (sessionId) => { archived.push(sessionId) },
     ...overrides,
   }
-  const webServer = makeWebServer()
-  installSettings(makeCtx(webServer), hooks)
+  installSettings(hooks)
   return { route: webServer.registered[0], state, saved, forgotten, archived, hooks }
 }
 
@@ -165,7 +157,9 @@ describe('settings API', () => {
     const { route } = mount()
     assert.equal(route.path, API_PREFIX)
     assert.equal(route.kind, 'prefix')
-    assert.equal(route.auth, 'anonymous')
+    // Admission is the carrier's: the web server verifies the browser's
+    // credential and applies its source checks before this handler runs.
+    assert.equal(route.auth, 'required')
   })
 
   it('answers state with the profiles and what a new one may choose', async () => {
@@ -263,7 +257,7 @@ describe('settings API', () => {
     assert.equal(state.status, 200)
   })
 
-  it('refuses an unknown method, a non-POST, and a peer that is not this machine', async () => {
+  it('refuses an unknown method and a non-POST', async () => {
     const { route } = mount()
     const unknown = await call(route, 'nonsense')
     assert.equal(unknown.status, 404)
@@ -276,18 +270,15 @@ describe('settings API', () => {
     const wrongVerb = makeResponse()
     await route.handler(makeRequest('GET', undefined), wrongVerb)
     assert.equal(wrongVerb.status, 405)
-
-    const foreign = await call(route, 'state', undefined, { remoteAddress: '192.168.1.5' })
-    assert.equal(foreign.status, 403)
-    assert.equal(foreign.body.error.code, 'forbidden')
   })
 
-  it('refuses a request without a JSON content type', async () => {
+  it('refuses a body that is not JSON', async () => {
     const { route } = mount()
     const response = makeResponse()
     const request = makeRequest('POST', undefined)
-    request.headers = { 'content-type': 'text/plain' }
+    request[Symbol.asyncIterator] = async function* () { yield Buffer.from('not json') }
     await route.handler(request, response)
-    assert.equal(response.status, 403)
+    assert.equal(response.status, 400)
+    assert.equal(response.body.error.code, 'bad-request')
   })
 })

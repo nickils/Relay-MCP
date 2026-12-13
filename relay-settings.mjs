@@ -47,18 +47,6 @@ class ApiError extends Error {
 
 const badRequest = (message) => new ApiError(400, 'bad-request', message)
 
-/**
- * Whether a socket address is this machine. `::1` and `::ffff:127.0.0.1` are the
- * same place as `127.0.0.1` and the GUI may report any of them.
- */
-function isLoopback(address) {
-  if (typeof address !== 'string') return false
-  return address === '127.0.0.1'
-    || address === '::1'
-    || address === '::ffff:127.0.0.1'
-    || address.startsWith('127.')
-}
-
 function writeJson(res, status, body) {
   res.writeHead(status, {
     'content-type': 'application/json; charset=utf-8',
@@ -87,71 +75,13 @@ async function readJsonBody(req) {
   }
 }
 
-/**
- * Decide whether a request came from this app's own page.
- *
- * `connection.admit` is the Host's own browser-peer admission, and it is the
- * only check that knows about credentials, so it is preferred. It lives on a
- * nested service Cordis refuses to read without a declared dependency, hence
- * the injected child fiber.
- *
- * The fallback is deliberately narrow rather than open: a loopback socket, a
- * JSON content type (which a cross-origin page cannot send without a preflight
- * this route never answers), and either no `Origin` or this server's own.
- *
- * @param {object} ctx Host context
- * @param {() => string | undefined} origin the app server's origin
- * @param {(message: string) => void} log
- * @returns {(req: object) => boolean}
- */
-function createFence(ctx, origin, log) {
-  /** @type {((req: object) => boolean) | undefined} */
-  let admit
-  // `connection.admit` is the Host's own browser-peer admission: Host/Origin
-  // checks plus whichever credential verifier this deployment registered, so it
-  // is the only check that knows who is really asking. It is read through
-  // `ctx.get` because a bare `ctx.connection` throws without a declared
-  // dependency, and it is optional: a Host without a gateway still has a page.
-  try {
-    const connection = typeof ctx.get === 'function' ? ctx.get('connection') : undefined
-    if (typeof connection?.admit === 'function') {
-      const call = connection.admit
-      admit = (req) => {
-        const verdict = call.call(connection, req)
-        // A refusal is carried on the verdict; nothing else counts as one.
-        return !(verdict !== null && typeof verdict === 'object' && 'rejection' in verdict)
-      }
-    }
-  } catch (error) {
-    log(`cannot read connection admission (${messageOf(error)})`)
-  }
-
-  return (req) => {
-    if (admit !== undefined) {
-      try {
-        return admit(req)
-      } catch (error) {
-        log(`connection admission threw (${messageOf(error)})`)
-        return false
-      }
-    }
-    if (!isLoopback(req.socket?.remoteAddress)) return false
-    const type = String(req.headers?.['content-type'] ?? '')
-    if (!type.toLowerCase().startsWith('application/json')) return false
-    const present = req.headers?.origin
-    if (present === undefined) return true
-    const own = origin()
-    return own !== undefined && present === own
-  }
-}
-
 const messageOf = (error) => (error instanceof Error ? error.message : String(error))
 
 /**
  * Mount the settings API and describe what the page can show.
  *
- * @param {object} ctx Host context with `webServer` and `get`
  * @param {{
+ *   webServer: object,
  *   config: () => { port: number, host: string, profiles: Array<Record<string, any>> },
  *   describe: (id: string) => { sessionId: string, running: boolean, url: string | null, error: string | null },
  *   save: (profiles: Array<Record<string, unknown>>) => Promise<void>,
@@ -164,17 +94,13 @@ const messageOf = (error) => (error instanceof Error ? error.message : String(er
  * }} hooks everything this module is not allowed to know how to do itself
  * @returns {() => void} teardown
  */
-export function installSettings(ctx, hooks) {
+export function installSettings(hooks) {
   const log = hooks.log ?? (() => {})
-  const webServer = ctx.get('webServer')
+  const webServer = hooks.webServer
   if (typeof webServer?.register !== 'function') {
     log('no web server; the settings page will not be able to read or change profiles')
     return () => {}
   }
-  const origin = () => {
-    try { return webServer.getOrigin() } catch { return undefined }
-  }
-  const fence = createFence(ctx, origin, log)
 
   /**
    * The whole page in one answer. `profiles` may be a candidate list: right
@@ -338,15 +264,17 @@ export function installSettings(ctx, hooks) {
     },
   }
 
+  // `auth: 'required'` is the carrier's own admission: the web server asks
+  // Connection to verify the browser's credential and apply its source (Host and
+  // Origin) checks, and only an admitted request reaches this handler at all.
+  // That is deliberately not a check written here — `reveal` hands back a
+  // bearer, and the Host already has the one authority that knows who is asking.
+  // A local process with no page credential is refused before this line.
   const dispose = webServer.register({
-    auth: 'anonymous',
+    auth: 'required',
     kind: 'prefix',
     path: API_PREFIX,
     handler: async (req, res) => {
-      if (!fence(req)) {
-        writeJson(res, 403, { ok: false, error: { code: 'forbidden', message: 'this request was not admitted' } })
-        return
-      }
       if (req.method !== 'POST') {
         writeJson(res, 405, { ok: false, error: { code: 'method-error', message: 'POST only' } })
         return
