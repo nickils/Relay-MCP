@@ -107,6 +107,10 @@ If a call throws after its request was recorded, the harness closes the pair the
 does (an ordinary failure when the call started, the format's `TOOL_NOT_STARTED` repair when it did not),
 because a dangling announcement is exactly the corruption described above.
 
+The context meter in that chat shows no reading, and that is the truth: nothing is sent to a model from
+this side, so there is no prompt pressure or route capacity to report. The composer and the rest of the
+bar keep working normally.
+
 Set `turnMode: false` to keep the chat untouched and run every call silently.
 
 ### In the app
@@ -114,11 +118,10 @@ Set `turnMode: false` to keep the chat untouched and run every call silently.
 The chat is named after its profile instead of sitting there as "untitled": on first connect the harness
 pins a `session/title` for the Session, which also stops automatic title generation from renaming it later.
 
-The browser half (`client.js`) registers one `conversation.composer` chain entry for `relay-*` Sessions,
-so opening a Relay chat shows a card where the composer would be: the other end of this chat is a remote
-agent, and a draft typed here would reach nobody. That is the conversation's own documented takeover
-mechanism, not a patched editor, and it matches on the `relay-` session-id prefix this plugin always
-assigns. Sessions that are not Relay profiles are untouched.
+The browser half (`client.js`) raises the conversation's **composer block** for every `relay-*` Session:
+the editor goes inert and shows why. It deliberately does not replace the composer — the access selector,
+model seat and context meter all live in that bar, and a Relay chat still needs its access control. The
+block is keyed by the session list, so a profile that goes away leaves nothing behind.
 
 ## Security model
 
