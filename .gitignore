@@ -1,0 +1,12 @@
+# Local-only material: extracted Harness sources for reference, the superseded
+# TypeScript prototype, and probe scratch files.
+node_modules/
+attic/
+ref/
+
+# Nothing secret goes in the repository.
+.env
+.dev.vars
+cloudflare/wrangler.toml
+.wrangler/
+*.log

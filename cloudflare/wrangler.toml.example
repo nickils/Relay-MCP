@@ -1,0 +1,17 @@
+name = "relay-mcp-gateway"
+main = "worker.js"
+compatibility_date = "2026-11-14"
+workers_dev = true
+
+[[ratelimits]]
+name = "REGISTRATION_LIMITER"
+namespace_id = "1001" # Pick a unique integer namespace id for this account.
+simple = { limit = 20, period = 60 }
+
+[[durable_objects.bindings]]
+name = "RELAY_INSTANCES"
+class_name = "RelayInstance"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["RelayInstance"]

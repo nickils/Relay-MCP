@@ -1,0 +1,33 @@
+{
+  "name": "relay-mcp",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Relay a DeepSeek Harness profile's tools to any MCP agent, over a bearer-gated endpoint",
+  "type": "module",
+  "main": "./index.js",
+  "exports": {
+    ".": "./index.js",
+    "./harness": "./relay-harness.mjs",
+    "./server": "./relay-server.mjs",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "relay-harness.mjs",
+    "relay-server.mjs",
+    "cordis.patch.yml",
+    "README.md"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "engines": {
+    "dsh": "^0.3.0-rc.1",
+    "node": ">=20.3"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  }
+}

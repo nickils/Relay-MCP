@@ -1,0 +1,19 @@
+# Relay MCP: serves each configured profile as a loopback MCP endpoint and a
+# real Harness Session under the workspace named by `cwd`. Add profiles here or
+# override this row from the profile patch; every profile gets its own bearer in
+# <dsh home>/mcp/relay-<id>.json.
+#
+# Per profile:
+#   exclude      tool names this profile never offers (defaults to the human and
+#                installation-managing tools)
+#   turnMode     record relayed calls into the profile's chat as one turn per
+#                burst of work (default true). false keeps the chat untouched.
+#   turnIdleMs   quiet period that closes a burst (default 60000)
+- insert:
+    - id: relay-mcp
+      name: relay-mcp
+      config:
+        port: 53090
+        profiles:
+          - id: main
+            cwd: !!js dshHomePath('relay', 'main')
