@@ -221,12 +221,24 @@ export function apply(ctx, config) {
   }
 
   /** Live facts for one profile, whether or not its endpoint came up. */
-  const describe = (id) => {
+  const describe = async (id) => {
     const entry = live.get(id)
     const local = `http://${settings.host}:${settings.port}/relay/${id}`
     const published = publicPathFor(id)
+    const sessionId = entry?.sessionId ?? sessionIdFor(id)
+    // The chat's own log, as the store sees it: this is the difference between
+    // "the profile exists" and "there is a chat to show for it".
+    let chat = null
+    try {
+      const snapshot = await ctx.get('sessionPersistence')?.stat?.(sessionId)
+      if (snapshot !== undefined && snapshot !== null) {
+        chat = { bytes: snapshot.sizeBytes ?? 0, events: snapshot.eventCount ?? null }
+      }
+    } catch {
+      /* a Host without session persistence still serves the endpoint */
+    }
     return {
-      sessionId: entry?.sessionId ?? sessionIdFor(id),
+      sessionId,
       running: entry?.running === true,
       // The address a remote agent is given: the public one when this row is
       // published, the loopback one otherwise.
@@ -234,6 +246,7 @@ export function apply(ctx, config) {
       localUrl: local,
       published: published !== '',
       error: entry?.error ?? null,
+      chat,
     }
   }
 
@@ -253,6 +266,27 @@ export function apply(ctx, config) {
       archive,
       log: stderr,
     }), 'relay-mcp: settings API')
+  })
+
+  // Archiving a profile's chat in the sidebar is the one menu action a plugin
+  // cannot remove, so it is made to mean what it looks like: the profile goes
+  // with its chat. The chat is already archived at this point, so this only has
+  // to drop the row — `remove` from the settings page archives the chat by
+  // itself, and by then the row is gone, so this listener does nothing.
+  ctx.on('workspace/session-archived', (request) => {
+    const sessionId = request?.sessionId
+    if (typeof sessionId !== 'string') return
+    const profile = settings.profiles.find((candidate) => sessionIdFor(candidate.id) === sessionId)
+    if (profile === undefined) return
+    if (!canSave()) {
+      stderr(`profile ${profile.id}: its chat was archived, but this Host cannot save configuration`)
+      return
+    }
+    // The event is dispatched inside the registry's write queue: answer at once
+    // and let the write (and the row restart it causes) run afterwards.
+    stderr(`profile ${profile.id}: its chat was archived, so the profile is removed`)
+    void save(settings.profiles.filter((candidate) => candidate.id !== profile.id))
+      .catch((error) => stderr(`profile ${profile.id}: cannot remove it after its chat was archived (${messageOf(error)})`))
   })
 
   if (settings.profiles.length === 0) {

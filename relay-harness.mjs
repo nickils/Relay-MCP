@@ -216,11 +216,12 @@ export function createProfileHarness(ctx, options) {
   /**
    * Put the profile's chat back in the sidebar if it was archived.
    *
-   * Removing a profile archives its chat, and a profile created later can derive
-   * the same id — the same name in the same workspace. Without this the session
-   * would serve tools while the sidebar showed nothing, which reads as "the
-   * profile I just made did not appear". Unarchiving an id that was never
-   * archived is a no-op, so this is safe on every start.
+   * Removing a profile archives its chat, and a profile created later derives the
+   * same id from the same name. Without this the session would serve tools while
+   * the sidebar showed nothing, which reads as "the profile I just made did not
+   * appear". Archiving a chat of a *live* profile still removes that profile —
+   * that is the Host plugin's listener, and it runs before this profile could
+   * exist again. Unarchiving an id that was never archived is a no-op.
    */
   function unarchiveChat() {
     const registry = service('workspaceRegistry')

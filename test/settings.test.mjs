@@ -246,6 +246,10 @@ describe('settings API', () => {
     // the old name in the sidebar while the form says the new one.
     assert.equal(state.profiles[0].name, 'Primary')
     assert.equal(state.profiles[0].title, 'Primary')
+    // The id — and with it the profile's public path — is minted at creation and
+    // never follows the name: renaming must not move the address a client was
+    // given, and must not silently create a second identity.
+    assert.equal(state.profiles[0].id, 'main')
   })
 
   it('clears an access level when the form asks for the default', async () => {

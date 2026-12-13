@@ -107,8 +107,28 @@ export function installSettings(hooks) {
    * after a save the running config is already being replaced, so answering
    * from the list just written is the only truthful thing to say.
    */
-  const view = (candidate = hooks.config().profiles) => {
+  const view = async (candidate = hooks.config().profiles) => {
     const config = hooks.config()
+    const profiles = await Promise.all(candidate.map(async (profile) => {
+      const live = await hooks.describe(profile.id)
+      return {
+        id: profile.id,
+        name: typeof profile.name === 'string' && profile.name !== '' ? profile.name : profile.id,
+        title: typeof profile.title === 'string' && profile.title !== '' ? profile.title : profile.name ?? profile.id,
+        cwd: profile.cwd,
+        access: typeof profile.access === 'string' ? profile.access : null,
+        sessionId: live.sessionId,
+        url: live.url,
+        localUrl: live.localUrl,
+        published: live.published === true,
+        running: live.running,
+        error: live.error,
+        // Whether the chat is actually a thing on disk. A session that exists
+        // only in memory is invisible to a list that reads the store, so this
+        // says "0 B" instead of leaving the page to claim a chat it cannot show.
+        chat: live.chat ?? null,
+      }
+    }))
     return {
       port: config.port,
       host: config.host,
@@ -116,22 +136,7 @@ export function installSettings(hooks) {
       writable: hooks.canSave(),
       presets: hooks.presets(),
       workspaces: hooks.workspaces(),
-      profiles: candidate.map((profile) => {
-        const live = hooks.describe(profile.id)
-        return {
-          id: profile.id,
-          name: typeof profile.name === 'string' && profile.name !== '' ? profile.name : profile.id,
-          title: typeof profile.title === 'string' && profile.title !== '' ? profile.title : profile.name ?? profile.id,
-          cwd: profile.cwd,
-          access: typeof profile.access === 'string' ? profile.access : null,
-          sessionId: live.sessionId,
-          url: live.url,
-          localUrl: live.localUrl,
-          published: live.published === true,
-          running: live.running,
-          error: live.error,
-        }
-      }),
+      profiles,
     }
   }
 
@@ -191,12 +196,12 @@ export function installSettings(hooks) {
   const commit = async (profiles) => {
     rule(() => validateConfig({ ...hooks.config(), profiles }))
     await hooks.save(profiles)
-    return view(profiles)
+    return await view(profiles)
   }
 
   const methods = {
     async state() {
-      return view()
+      return await view()
     },
 
     async create(payload) {

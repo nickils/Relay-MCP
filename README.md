@@ -173,6 +173,12 @@ Creating a profile resumes that arrangement from the other side: a chat of the s
 is brought back, and its Session is flushed to disk at once so the sidebar lists it without waiting for the
 first tool call.
 
+The two directions are kept in sync. Archiving a profile's chat from the sidebar — the one menu action a
+plugin cannot remove — **removes the profile**, because that is what archiving its only chat means. The Host
+listens for `workspace/session-archived`, so it happens at once rather than at the next restart. Renaming or
+forking the chat changes nothing about the profile: the id is minted at creation, so a profile's public
+address is fixed for its lifetime and only a delete retires it.
+
 The route is gated by the Host's own browser-peer admission (`connection.admit`), the same check the app's
 own API uses. A request that is not an admitted peer is refused, including a local process without the
 page's credential, because `reveal` hands back a bearer. The page itself never sees a token until you press
