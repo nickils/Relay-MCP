@@ -58,7 +58,7 @@ row can be written by hand in the profile's `cordis.patch.yml` (an absolute `cwd
 ```
 
 Reaching an agent **off this machine** needs a public transport, because the endpoint binds loopback
-only: deploy the included Cloudflare Worker and run the bridge — see [cloudflare/README.md](cloudflare/README.md).
+only: deploy the included Cloudflare Worker and run the bridge — see [cloudflare/README.md](https://github.com/nickils/Relay-MCP/blob/main/cloudflare/README.md).
 The plugin prints the address to give the remote agent in Settings; without a transport, the address is
 `http://127.0.0.1:53090/relay/`, which only that machine can use.
 
