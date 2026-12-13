@@ -178,7 +178,10 @@ export function installSettings(hooks) {
     if (raw === null || raw === '') return null
     const value = String(raw)
     const offered = hooks.presets().map((preset) => preset.value)
-    if (offered.length > 0 && !offered.includes(value)) {
+    // With no catalog to ask, only the levels this Harness is known to define are
+    // accepted — an unreadable service must not become "any string is fine".
+    const allowed = offered.length > 0 ? offered : ['read-only', 'workspace-write', 'danger-full-access']
+    if (!allowed.includes(value)) {
       throw badRequest(`"${value}" is not an access level this Harness offers`)
     }
     return value
@@ -210,7 +213,12 @@ export function installSettings(hooks) {
       // nobody works in would make a workspace with a single unownable chat, so
       // the form's list is the server's list too, not just a dropdown.
       const known = hooks.workspaces().map((workspace) => workspace.path)
-      if (known.length > 0 && !known.includes(cwd)) {
+      // Fail closed: an unreadable registry used to come back as an empty list,
+      // and `length > 0` then waved every path through.
+      if (known.length === 0) {
+        throw new ApiError(409, 'no-workspace', 'no workspace is available to put a profile in yet')
+      }
+      if (!known.includes(cwd)) {
         throw badRequest('choose one of this Harness’s workspaces; a profile cannot create one')
       }
       const access = accessOf(payload)
@@ -244,7 +252,11 @@ export function installSettings(hooks) {
       requireWritable()
       const profile = profileOf(payload)
       const profiles = hooks.config().profiles.filter((candidate) => candidate.id !== profile.id)
-      const state = await commit(profiles)
+      // Save first, then clean up, and answer from the view last: if the view
+      // failed, the old order skipped the cleanup of a profile that was already
+      // gone from the config — leaving its bearer file behind.
+      rule(() => validateConfig({ ...hooks.config(), profiles }))
+      await hooks.save(profiles)
       // The bearer file must not outlive the profile it belonged to. The plugin
       // also stops listening, so this is cleanup, not revocation.
       try { hooks.endpoints.forget(profile.id) } catch (error) { log(`cannot delete the bearer file: ${messageOf(error)}`) }
@@ -255,7 +267,7 @@ export function installSettings(hooks) {
       } catch (error) {
         log(`cannot archive the chat of ${profile.id}: ${messageOf(error)}`)
       }
-      return state
+      return await view(profiles)
     },
 
     async reveal(payload) {

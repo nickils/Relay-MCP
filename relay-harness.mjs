@@ -164,7 +164,8 @@ const MCP_TOOL_PREFIX = 'mcp__'
  * @param {object} options
  * @param {string} options.profileId
  * @param {string} options.cwd absolute workspace directory for the profile's Session
- * @param {string[]} [options.exclude] tool names kept out of the relayed listing
+ * @param {string[]} [options.exclude] extra tool names kept out, on top of {@link DEFAULT_EXCLUDE}
+ * @param {boolean} [options.mcpTools] offer tools answered by other MCP servers; defaults to false
  * @param {boolean} [options.verbose] log lifecycle decisions
  * @param {boolean} [options.turnMode] record calls into the profile chat; defaults to true
  * @param {number} [options.turnIdleMs] quiet period that ends a recorded burst
@@ -184,7 +185,11 @@ export function createProfileHarness(ctx, options) {
     mcpTools = false,
   } = options
   const sessionId = sessionIdFor(profileId)
-  const excluded = new Set(exclude)
+  // `exclude` is *additive*: a profile narrows what it offers, it cannot widen
+  // the floor. Replacing the defaults (which is what passing the list straight
+  // through did) turned the README's own `exclude: [pwsh]` example into a
+  // profile that offered `plugin_manager`, `subagent` and `create_goal`.
+  const excluded = new Set([...DEFAULT_EXCLUDE, ...(Array.isArray(exclude) ? exclude : [])])
   const log = (message) => { if (verbose) ctx.logger?.info?.(`[relay:${profileId}] ${message}`) ?? undefined }
 
   /** @type {Promise<import('@deepseek-ai/dsh-agent').Agent> | undefined} */
@@ -582,6 +587,8 @@ export function createProfileHarness(ctx, options) {
     if (burst !== undefined && burst.agent === agent) return { turn: burst.turn, step: burst.step }
     if (burst !== undefined) finishBurst()
 
+    /** Set once `turn/start` is durable, so a later failure can close it again. */
+    let opened
     try {
       const boundary = ctx.agents.turnBoundaryOf(session)
       // A turn that is already open belongs to the live loop — a local prompt is
@@ -594,6 +601,7 @@ export function createProfileHarness(ctx, options) {
       const turn = Number(boundary?.lastTurn ?? 0) + 1
       const step = 1
       record(agent, 'turn/start', { turn })
+      opened = turn
       // The turn opens with a notice naming it: the remote agent is not a human
       // prompt, and a bare tool list gives the reader nothing to orient by.
       record(agent, 'user/message', {
@@ -609,6 +617,12 @@ export function createProfileHarness(ctx, options) {
       return { turn, step }
     } catch (error) {
       log(`cannot record this call (${messageOf(error)}); it still runs`)
+      // A turn whose notice or step could not be written is still an open turn in
+      // the log, and every later call would then refuse to record ("a local turn
+      // is open") for the rest of the process. Close what was opened.
+      if (opened !== undefined) {
+        try { record(agent, 'turn/end', { turn: opened, reason: { kind: 'completed' } }) } catch { /* already broken */ }
+      }
       burst = undefined
       return undefined
     }

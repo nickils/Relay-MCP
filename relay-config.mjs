@@ -14,10 +14,14 @@ import { randomBytes } from 'node:crypto'
 import { isAbsolute } from 'node:path'
 
 /**
- * Profile ids become Session ids (`relay-<id>`), and a Session id is a name
- * other parts of the app address, so they stay boring on purpose.
+ * Profile ids become Session ids (`relay-<id>`) and file names
+ * (`relay-<id>.json`), and a Session id is a name other parts of the app
+ * address, so they stay boring on purpose.
+ *
+ * Lowercase only: the bearer files live on a case-insensitive filesystem here,
+ * so `Work` and `work` would share one file — and one token would open both.
  */
-export const PROFILE_ID = /^[a-z0-9][a-z0-9_-]*$/i
+export const PROFILE_ID = /^[a-z0-9][a-z0-9_-]*$/
 
 /** Longest profile name this plugin will store without making the sidebar ugly. */
 export const NAME_MAX = 64
@@ -84,6 +88,12 @@ export function validateConfig(config) {
     }
     if (profile.mcpTools !== undefined && typeof profile.mcpTools !== 'boolean') {
       throw new Error(`relay-mcp: profile ${profile.id} mcpTools must be true or false`)
+    }
+    if (profile.exclude !== undefined
+      && (!Array.isArray(profile.exclude) || profile.exclude.some((name) => typeof name !== 'string' || name === ''))) {
+      // A bare string used to be accepted and then spread into the exclusion set
+      // character by character, which silently replaced the default floor.
+      throw new Error(`relay-mcp: profile ${profile.id} exclude must be a list of tool names`)
     }
   }
   const host = config.host ?? '127.0.0.1'
@@ -202,6 +212,9 @@ export function requireWorkspace(cwd) {
   const trimmed = typeof cwd === 'string' ? cwd.trim() : ''
   if (trimmed === '') throw new Error('choose the workspace this profile belongs to')
   if (!isAbsolute(trimmed)) throw new Error(`the workspace must be an absolute path, got ${JSON.stringify(trimmed)}`)
+  // A UNC path is "absolute" and would make the Host reach a file share at
+  // startup; a workspace is a local directory.
+  if (/^[\\/]{2}/.test(trimmed)) throw new Error(`the workspace must be a local directory, got ${JSON.stringify(trimmed)}`)
   // Windows accepts both separators and trailing ones; storing the plain form
   // keeps two profiles in the same folder from looking like two workspaces.
   // A drive root must keep its separator: `C:\` is not the directory `C:`.

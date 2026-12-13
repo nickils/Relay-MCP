@@ -123,7 +123,10 @@ describe('createProfileHarness', () => {
   it('honours a per-profile exclude list', async () => {
     const { ctx } = harnessStub()
     const profile = createProfileHarness(ctx, { profileId: 'main', cwd: 'C:\\work\\main', exclude: ['pwsh'] })
-    assert.deepEqual((await profile.listTools()).map((tool) => tool.name), ['ask_user_question', 'read', 'plugin_manager'])
+    // Additive, not a replacement: naming one tool must not re-open the defaults.
+    // This test used to assert the opposite, which is how `exclude: [pwsh]` came
+    // to offer `plugin_manager` and `ask_user_question`.
+    assert.deepEqual((await profile.listTools()).map((tool) => tool.name), ['read'])
   })
 
   it('tells the remote model how to ask, on every tool that can escalate', async () => {

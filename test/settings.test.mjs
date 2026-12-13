@@ -151,6 +151,29 @@ describe('profile configuration rules', () => {
     assert.throws(() => requireWorkspace('work'), /absolute path/)
   })
 
+  it('refuses an id that is not lowercase, so two profiles cannot share a bearer file', () => {
+    // `Work` and `work` would both map to relay-work.json on a case-insensitive
+    // filesystem — one token, two profiles.
+    assert.throws(() => validateConfig({ profiles: [{ id: 'Work', cwd: 'C:\\work' }] }), /needs an id matching/)
+  })
+
+  it('refuses an exclude that is not a list of tool names', () => {
+    // A bare string used to be spread character by character, silently replacing
+    // the default exclusion floor.
+    assert.throws(
+      () => validateConfig({ profiles: [{ id: 'work', cwd: 'C:\\work', exclude: 'pwsh' }] }),
+      /exclude must be a list/,
+    )
+    assert.throws(
+      () => validateConfig({ profiles: [{ id: 'work', cwd: 'C:\\work', mcpTools: 'yes' }] }),
+      /mcpTools must be true or false/,
+    )
+  })
+
+  it('refuses a UNC workspace', () => {
+    assert.throws(() => requireWorkspace('\\\\server\\share'), /local directory/)
+  })
+
   it('reads publicUrl as an origin, and refuses anything that is not one', () => {
     assert.equal(validateConfig({ profiles: [] }).publicUrl, '')
     assert.equal(
@@ -230,6 +253,22 @@ describe('settings API', () => {
     assert.equal(body.ok, false)
     assert.match(body.error.message, /cannot create one/)
     assert.equal(saved.length, 0, 'a refused create must not write anything')
+  })
+
+  it('refuses to create a profile when no workspace can be listed', async () => {
+    // The allow-list used to fail open: an unreadable registry returned [], and
+    // `length > 0 && !includes` then waved any path through.
+    const { route, saved } = mount({ workspaces: () => [] })
+    const { status, body } = await call(route, 'create', { name: 'Stray', cwd: 'C:\\Windows\\Temp\\probe' })
+    assert.equal(status, 409)
+    assert.match(body.error.message, /no workspace is available/)
+    assert.equal(saved.length, 0)
+  })
+
+  it('refuses an unknown access level when the preset catalog is unavailable', async () => {
+    const { route } = mount({ presets: () => [] })
+    const { status } = await call(route, 'create', { name: 'x', cwd: 'C:\\work', access: 'root' })
+    assert.equal(status, 400)
   })
 
   it('hands the page the published address, and says when a profile is not published', async () => {
