@@ -215,13 +215,16 @@ export function createRelayServer(options) {
     const exact = routes.get(url.pathname)
     const route = exact ?? (isBase ? routeByToken(presented) : undefined)
     if (route === undefined) {
-      // The shared path exists; a bearer that names no profile is an auth failure,
-      // not a missing route. Anything else really is not a route.
-      if (isBase) {
+      // An unauthenticated caller learns one thing from every path: 401. Whether
+      // `/relay/alpha` exists and whether `/relay/nope` does must look identical
+      // from outside, so a 404 is only ever answered to a caller who presented a
+      // bearer this installation knows.
+      const authorized = presented !== '' && routeByToken(presented) !== undefined
+      if (isBase || !authorized) {
         res.writeHead(401, { 'www-authenticate': 'Bearer', 'content-type': 'application/json' })
         return res.end(JSON.stringify({ error: 'unauthorized' }))
       }
-      // No route list: an unauthenticated 404 used to enumerate every profile.
+      // No route list either: an unauthenticated 404 used to enumerate profiles.
       return json(res, 404, { error: 'not found' })
     }
     // On the shared path the bearer already chose the route; on a profile path it
@@ -251,7 +254,9 @@ export function createRelayServer(options) {
         bytes += chunk.length
         // The cap is bytes on the wire, not UTF-16 units: 8 MiB of CJK text is
         // 24 MB, and counting `string.length` would let it through.
-        if (bytes > MAX_BODY_BYTES) return json(res, 413, { error: 'body too large' })
+        // `connection: close` so the client does not keep a socket that is about
+        // to be reset (it is still uploading) and reuse it for the next call.
+        if (bytes > MAX_BODY_BYTES) return json(res, 413, { error: 'body too large' }, { connection: 'close' })
         raw += decoder.write(chunk)
       }
       raw += decoder.end()

@@ -153,6 +153,21 @@ describe('relay-server', () => {
     assert.match(String(chunk), /^HTTP\/1\.1 403/)
   })
 
+  it('answers every unauthenticated path the same way', async () => {
+    // A real profile path and an invented one must be indistinguishable to a
+    // caller without a credential; only an authenticated caller is told 404.
+    const real = await fetch(URL_, { method: 'POST', body: '{}' })
+    assert.equal(real.status, 401)
+    const invented = await fetch(`http://127.0.0.1:${PORT}/relay/invented`, { method: 'POST', body: '{}' })
+    assert.equal(invented.status, 401, 'a missing path must not answer 404 to an anonymous caller')
+    const authenticated = await fetch(`http://127.0.0.1:${PORT}/relay/invented`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${TOKEN}` },
+      body: '{}',
+    })
+    assert.equal(authenticated.status, 404)
+  })
+
   it('serves health without a token but not on the endpoint path', async () => {
     const response = await fetch(`http://127.0.0.1:${PORT}/health`)
     assert.equal(response.status, 200)
