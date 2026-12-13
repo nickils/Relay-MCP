@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **One switch for tools answered by other MCP servers.** Settings → Relay MCP now opens with a **Tools**
+  switch, on by default, that decides the installation-wide `mcpTools` value — so turning connectors off
+  for every profile no longer means editing YAML. A profile's own `mcpTools` key still overrides it, and
+  the switch writes only that field: the profile list is left exactly as the file has it.
 - **Every language the Harness ships, not just English and Chinese.** The settings page, the composer
   placeholder and the plugin's own title and description now exist in 日本語, Español, Français, Deutsch,
   Русский and Português as well — the eight ids `@deepseek-ai/dsh-client-locale` registers. A test

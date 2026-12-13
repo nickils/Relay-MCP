@@ -119,9 +119,10 @@ public relay forwards, so the path a remote agent uses is the same one this plug
 
 ```yaml
 - id: relay-mcp
-  name: relay-mcp
+  name: dsh-relay-mcp
   config:
     port: 53090
+    mcpTools: true                  # offer MCP-server tools to every profile (the default)
     profiles:
       - id: main
         name: main                      # what the chat is called in its workspace
@@ -132,7 +133,7 @@ public relay forwards, so the path a remote agent uses is the same one this plug
         cwd: C:\work\project
         access: read-only
         exclude: [pwsh]      # optional per-profile removals
-        mcpTools: false      # drop tools answered by other MCP servers (default: offered)
+        mcpTools: false      # per-profile override of the switch above
         turnMode: true       # record relayed calls in that chat (default)
         turnIdleMs: 60000    # quiet period that ends a recorded burst
 ```
@@ -145,8 +146,9 @@ workspace: Settings offers exactly that list, and the Host refuses a create for 
 deliberate — a workspace with a single chat nobody can browse to is not a workspace, it is a stray row.
 
 Writing YAML is the durable form of this, not the only way to it: **Settings → Relay MCP** creates, renames
-and removes profiles and writes the same list back through the config editor. Use the file for fields the
-page does not show (`exclude`, `turnMode`, `turnIdleMs`, a hand-picked `title`).
+and removes profiles and writes the same list back through the config editor, and its **Tools** switch
+writes the installation-wide `mcpTools` value. Use the file for fields the page does not show (`exclude`,
+`turnMode`, `turnIdleMs`, a hand-picked `title`, a per-profile `mcpTools` override).
 
 `port` is the single loopback port all profiles share, and `host` is a loopback address — `127.0.0.1` or
 `::1`, and nothing else: a wider bind is refused at startup, because this listener authenticates with

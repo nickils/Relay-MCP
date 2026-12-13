@@ -41,6 +41,11 @@ window.__ModuleLoader__.load({
     const EN = {
       sectionTitle: 'Relay MCP',
       lead: 'A Relay profile is a chat in a workspace you choose, driven by an agent on the other end of an MCP endpoint. The Harness runs the tools, so your approvals, sandbox and workspace still apply.',
+      toolsHeading: 'Tools',
+      mcpToolsLabel: 'MCP server tools',
+      mcpToolsHint: 'Tools answered by other MCP servers on this machine. They run outside the sandbox, so a remote agent gets that program’s own access.',
+      on: 'On',
+      off: 'Off',
       profilesHeading: 'Profiles',
       noProfiles: 'No profiles yet. Create one below.',
       newHeading: 'New profile',
@@ -79,6 +84,11 @@ window.__ModuleLoader__.load({
     const ZH = {
       sectionTitle: '中继 MCP',
       lead: '一个中继配置就是工作区里的一个会话，由另一端通过 MCP 端点驱动的代理操作。工具由 Harness 执行，因此审批、沙箱和工作区限制依然生效。',
+      toolsHeading: '工具',
+      mcpToolsLabel: 'MCP 服务器工具',
+      mcpToolsHint: '由本机其他 MCP 服务器应答的工具。它们运行在沙箱之外，远程代理因此获得该程序自身的权限。',
+      on: '开',
+      off: '关',
       profilesHeading: '配置',
       noProfiles: '还没有配置。在下方新建一个。',
       newHeading: '新建配置',
@@ -115,6 +125,11 @@ window.__ModuleLoader__.load({
     const DE = {
       sectionTitle: 'Relay MCP',
       lead: 'Ein Relay-Profil ist ein Chat in einem Arbeitsbereich deiner Wahl, gesteuert von einem Agenten am anderen Ende eines MCP-Endpunkts. Die Werkzeuge führt das Harness aus, daher gelten weiterhin deine Freigaben, die Sandbox und der Arbeitsbereich.',
+      toolsHeading: 'Werkzeuge',
+      mcpToolsLabel: 'MCP-Server-Werkzeuge',
+      mcpToolsHint: 'Werkzeuge, die andere MCP-Server auf diesem Rechner beantworten. Sie laufen außerhalb der Sandbox — ein entfernter Agent erhält den Zugriff des jeweiligen Programms.',
+      on: 'Ein',
+      off: 'Aus',
       profilesHeading: 'Profile',
       noProfiles: 'Noch keine Profile. Unten eines anlegen.',
       newHeading: 'Neues Profil',
@@ -151,6 +166,11 @@ window.__ModuleLoader__.load({
     const ES = {
       sectionTitle: 'Relay MCP',
       lead: 'Un perfil de Relay es un chat en un espacio de trabajo que elijas, controlado por un agente al otro lado de un endpoint MCP. Las herramientas las ejecuta Harness, así que tus aprobaciones, la caja de arena y el espacio de trabajo siguen aplicándose.',
+      toolsHeading: 'Herramientas',
+      mcpToolsLabel: 'Herramientas de servidores MCP',
+      mcpToolsHint: 'Herramientas que responden otros servidores MCP de esta máquina. Se ejecutan fuera de la caja de arena, así que un agente remoto obtiene el acceso de ese programa.',
+      on: 'Activado',
+      off: 'Desactivado',
       profilesHeading: 'Perfiles',
       noProfiles: 'Aún no hay perfiles. Crea uno abajo.',
       newHeading: 'Nuevo perfil',
@@ -187,6 +207,11 @@ window.__ModuleLoader__.load({
     const FR = {
       sectionTitle: 'Relay MCP',
       lead: 'Un profil Relay est une conversation dans un espace de travail que vous choisissez, pilotée par un agent à l’autre bout d’un point de terminaison MCP. Les outils sont exécutés par Harness : vos approbations, le bac à sable et l’espace de travail s’appliquent toujours.',
+      toolsHeading: 'Outils',
+      mcpToolsLabel: 'Outils des serveurs MCP',
+      mcpToolsHint: 'Outils fournis par les autres serveurs MCP de cette machine. Ils s’exécutent hors du bac à sable : un agent distant obtient donc l’accès de ce programme.',
+      on: 'Activé',
+      off: 'Désactivé',
       profilesHeading: 'Profils',
       noProfiles: 'Aucun profil pour l’instant. Créez-en un ci-dessous.',
       newHeading: 'Nouveau profil',
@@ -223,6 +248,11 @@ window.__ModuleLoader__.load({
     const JA = {
       sectionTitle: 'Relay MCP',
       lead: 'Relay プロファイルは、選んだワークスペース内のチャットで、MCP エンドポイントの向こう側にいるエージェントが操作します。ツールを実行するのは Harness なので、承認・サンドボックス・ワークスペースの制限はそのまま適用されます。',
+      toolsHeading: 'ツール',
+      mcpToolsLabel: 'MCP サーバーのツール',
+      mcpToolsHint: 'このマシン上の他の MCP サーバーが応答するツールです。サンドボックスの外で動くため、リモートのエージェントはそのプログラム自身の権限を得ます。',
+      on: 'オン',
+      off: 'オフ',
       profilesHeading: 'プロファイル',
       noProfiles: 'まだプロファイルがありません。下で作成してください。',
       newHeading: '新しいプロファイル',
@@ -259,6 +289,11 @@ window.__ModuleLoader__.load({
     const PT = {
       sectionTitle: 'Relay MCP',
       lead: 'Um perfil Relay é uma conversa em um workspace que você escolhe, conduzida por um agente do outro lado de um endpoint MCP. As ferramentas são executadas pelo Harness, então suas aprovações, o sandbox e o workspace continuam valendo.',
+      toolsHeading: 'Ferramentas',
+      mcpToolsLabel: 'Ferramentas de servidores MCP',
+      mcpToolsHint: 'Ferramentas respondidas por outros servidores MCP desta máquina. Elas rodam fora do sandbox, então um agente remoto recebe o acesso do próprio programa.',
+      on: 'Ativado',
+      off: 'Desativado',
       profilesHeading: 'Perfis',
       noProfiles: 'Ainda não há perfis. Crie um abaixo.',
       newHeading: 'Novo perfil',
@@ -295,6 +330,11 @@ window.__ModuleLoader__.load({
     const RU = {
       sectionTitle: 'Relay MCP',
       lead: 'Профиль Relay — это чат в выбранном рабочем пространстве, которым управляет агент на другом конце конечной точки MCP. Инструменты выполняет Harness, поэтому ваши подтверждения, песочница и рабочее пространство по-прежнему действуют.',
+      toolsHeading: 'Инструменты',
+      mcpToolsLabel: 'Инструменты MCP-серверов',
+      mcpToolsHint: 'Инструменты, на которые отвечают другие MCP-серверы на этой машине. Они работают вне песочницы, поэтому удалённый агент получает доступ самой программы.',
+      on: 'Вкл.',
+      off: 'Выкл.',
       profilesHeading: 'Профили',
       noProfiles: 'Профилей пока нет. Создайте ниже.',
       newHeading: 'Новый профиль',
@@ -375,6 +415,15 @@ window.__ModuleLoader__.load({
 .relay-button[data-variant='primary'] { background:var(--dsw-alias-brand-primary); border-color:var(--dsw-alias-brand-primary); color:var(--dsw-alias-bg-base); }
 .relay-button[data-variant='primary']:hover:not(:disabled) { filter:brightness(1.06); background:var(--dsw-alias-brand-primary); }
 .relay-button[data-variant='danger'] { color:var(--dsw-alias-state-error-primary); border-color:color-mix(in srgb, var(--dsw-alias-state-error-primary) 40%, transparent); }
+/* One installation-wide switch. The track is the brand colour when on, so the
+   state reads at a glance without relying on the label beside it. */
+.relay-switch { display:inline-flex; align-items:center; gap:10px; height:36px; padding:0 14px 0 4px; font:inherit; font-size:13px; line-height:20px; border-radius:999px; border:0.5px solid var(--dsw-alias-border-l2); background:transparent; color:var(--dsw-alias-label-primary); cursor:pointer; white-space:nowrap; box-sizing:border-box; }
+.relay-switch:disabled { opacity:.45; cursor:default; }
+.relay-switch:focus-visible { outline:2px solid var(--dsw-alias-brand-primary); outline-offset:1px; }
+.relay-switch-track { position:relative; width:38px; height:22px; flex:none; border-radius:999px; background:var(--dsw-alias-border-l2); transition:background .15s ease; }
+.relay-switch[aria-checked='true'] .relay-switch-track { background:var(--dsw-alias-brand-primary); }
+.relay-switch-knob { position:absolute; top:2px; left:2px; width:18px; height:18px; border-radius:50%; background:var(--dsw-alias-bg-base); transition:transform .15s ease; }
+.relay-switch[aria-checked='true'] .relay-switch-knob { transform:translateX(16px); }
 .relay-input, .relay-select { height:36px; padding:0 10px; font:inherit; font-size:13px; line-height:20px; border-radius:var(--dsw-radius-md, 8px); border:0.5px solid var(--dsw-alias-border-l2); background:var(--dsw-alias-bg-module-platform); color:var(--dsw-alias-label-primary); min-width:0; box-sizing:border-box; }
 .relay-input:focus, .relay-select:focus { outline:2px solid var(--dsw-alias-brand-primary); outline-offset:-1px; }
 .relay-control { display:flex; gap:8px; align-items:center; flex:0 1 320px; min-width:0; }
@@ -722,6 +771,14 @@ window.__ModuleLoader__.load({
         if (ok) setDraft({ name: '', cwd: state.workspaces[0]?.path ?? '', access: '' })
       }
 
+      /**
+       * The installation-wide switch. No notice: the switch itself is the
+       * feedback, and it only moves once the new value came back from the Host.
+       */
+      const toggleTools = async () => {
+        await mutate('tools', { mcpTools: !state.mcpTools }, null)
+      }
+
       const page = {
         t, busy, editing, confirming, revealed, copied,
         presets: state.presets,
@@ -785,6 +842,26 @@ window.__ModuleLoader__.load({
 
         error === null ? null : h('p', { className: 'relay-error', role: 'alert' }, error),
         notice === null ? null : h('p', { className: 'relay-notice', role: 'status' }, notice),
+
+        h('section', { className: 'relay-group' },
+          h('h3', { className: 'relay-group-title' }, t('toolsHeading')),
+          h('div', { className: 'relay-card' },
+            h(FieldRow, { label: t('mcpToolsLabel'), hint: t('mcpToolsHint') },
+              h('button', {
+                type: 'button',
+                className: 'relay-switch',
+                role: 'switch',
+                'aria-checked': state.mcpTools === false ? 'false' : 'true',
+                'aria-label': t('mcpToolsLabel'),
+                disabled: busy || !state.writable,
+                onClick: () => { void toggleTools() },
+              },
+                h('span', { className: 'relay-switch-track' }, h('span', { className: 'relay-switch-knob' })),
+                h('span', null, state.mcpTools === false ? t('off') : t('on')),
+              ),
+            ),
+          ),
+        ),
 
         h('section', { className: 'relay-group' },
           h('h3', { className: 'relay-group-title' }, t('profilesHeading')),

@@ -72,9 +72,10 @@ function mount(overrides = {}) {
       url: `http://127.0.0.1:53090/relay/${id}`,
       error: null,
     }),
-    save: async (profiles) => {
-      saved.push(profiles)
-      state.profiles = profiles
+    save: async (patch) => {
+      saved.push(patch)
+      if (Array.isArray(patch.profiles)) state.profiles = patch.profiles
+      if (typeof patch.mcpTools === 'boolean') state.mcpTools = patch.mcpTools
     },
     canSave: () => true,
     workspaces: () => [{ id: 'ws-1', title: 'work', path: 'C:\\work' }],
@@ -174,6 +175,12 @@ describe('profile configuration rules', () => {
     assert.throws(() => requireWorkspace('\\\\server\\share'), /local directory/)
   })
 
+  it('defaults the installation-wide MCP-tools switch to on', () => {
+    assert.equal(validateConfig({ profiles: [] }).mcpTools, true)
+    assert.equal(validateConfig({ profiles: [], mcpTools: false }).mcpTools, false)
+    assert.throws(() => validateConfig({ profiles: [], mcpTools: 'off' }), /mcpTools must be true or false/)
+  })
+
   it('reads publicUrl as an origin, and refuses anything that is not one', () => {
     assert.equal(validateConfig({ profiles: [] }).publicUrl, '')
     assert.equal(
@@ -227,11 +234,11 @@ describe('settings API', () => {
     const { body } = await call(route, 'create', { name: 'Second agent', cwd: 'C:\\work\\two', access: 'workspace-write' })
     assert.equal(body.ok, true)
     assert.equal(saved.length, 1)
-    assert.equal(saved[0][0].id, 'main', 'an existing profile keeps its id')
-    assert.equal(saved[0][1].cwd, 'C:\\work\\two')
+    assert.equal(saved[0].profiles[0].id, 'main', 'an existing profile keeps its id')
+    assert.equal(saved[0].profiles[1].cwd, 'C:\\work\\two')
     // The new id is readable but not derivable: the address carries a random tail.
-    assert.match(saved[0][1].id, /^second-agent-[a-z0-9]{8}$/)
-    assert.deepEqual(body.value.profiles.map((profile) => profile.id), saved[0].map((profile) => profile.id))
+    assert.match(saved[0].profiles[1].id, /^second-agent-[a-z0-9]{8}$/)
+    assert.deepEqual(body.value.profiles.map((profile) => profile.id), saved[0].profiles.map((profile) => profile.id))
   })
 
   it('gives every new profile a different random address', async () => {
@@ -332,14 +339,14 @@ describe('settings API', () => {
   it('clears an access level when the form asks for the default', async () => {
     const { route, saved } = mount()
     await call(route, 'update', { id: 'main', access: null })
-    assert.equal('access' in saved[0][0], false)
+    assert.equal('access' in saved[0].profiles[0], false)
   })
 
   it('removes a profile, forgets its bearer, and archives its chat', async () => {
     const { route, saved, forgotten, archived, state } = mount()
     const { body } = await call(route, 'remove', { id: 'main' })
     assert.equal(body.ok, true)
-    assert.deepEqual(saved[0], [])
+    assert.deepEqual(saved[0].profiles, [])
     assert.deepEqual(forgotten, ['main'])
     assert.deepEqual(archived, ['relay-main'])
     assert.deepEqual(state.profiles, [])
@@ -361,6 +368,7 @@ describe('settings API', () => {
       ['create', { name: 'x', cwd: 'C:\\x' }],
       ['update', { id: 'main', name: 'y' }],
       ['remove', { id: 'main' }],
+      ['tools', { mcpTools: false }],
     ]) {
       const { status, body } = await call(route, method, payload)
       assert.equal(status, 501)
@@ -393,5 +401,37 @@ describe('settings API', () => {
     await route.handler(request, response)
     assert.equal(response.status, 400)
     assert.equal(response.body.error.code, 'bad-request')
+  })
+
+  it('answers the global MCP-tools switch, on by default', async () => {
+    const { route } = mount()
+    const { body } = await call(route, 'state')
+    assert.equal(body.value.mcpTools, true, 'a config that never mentions the switch offers the tools')
+  })
+
+  it('writes only the switch, leaving the profile list alone', async () => {
+    const { route, saved, state } = mount()
+    const { body } = await call(route, 'tools', { mcpTools: false })
+    assert.equal(body.value.mcpTools, false)
+    assert.deepEqual(saved, [{ mcpTools: false }], 'the profiles must not be sent back with it')
+    assert.deepEqual(state.profiles.map((profile) => profile.id), ['main'])
+  })
+
+  it('turns the switch back on', async () => {
+    const { route, state } = mount()
+    await call(route, 'tools', { mcpTools: false })
+    const { body } = await call(route, 'tools', { mcpTools: true })
+    assert.equal(body.value.mcpTools, true)
+    assert.equal(state.mcpTools, true)
+  })
+
+  it('refuses a switch written as anything but a boolean', async () => {
+    const { route, saved } = mount()
+    for (const payload of [{}, { mcpTools: 'off' }, { mcpTools: 0 }, undefined]) {
+      const { status, body } = await call(route, 'tools', payload)
+      assert.equal(status, 400)
+      assert.equal(body.error.code, 'bad-request')
+    }
+    assert.equal(saved.length, 0)
   })
 })

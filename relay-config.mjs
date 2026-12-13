@@ -54,7 +54,7 @@ const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '0:0:0:0:0:0:0:
  * settings form, so they say what to fix rather than what went wrong inside.
  *
  * @param {unknown} config the row's config, as written in YAML or sent by the UI
- * @returns {{ port: number, host: string, publicUrl: string, bridge: boolean, profiles: Array<Record<string, unknown> & { id: string, cwd: string }> }}
+ * @returns {{ port: number, host: string, publicUrl: string, bridge: boolean, mcpTools: boolean, profiles: Array<Record<string, unknown> & { id: string, cwd: string }> }}
  */
 export function validateConfig(config) {
   if (!config || typeof config !== 'object') throw new Error('relay-mcp needs a config object')
@@ -103,7 +103,31 @@ export function validateConfig(config) {
       + 'this endpoint carries a bearer and must not listen on a network interface',
     )
   }
-  return { port, profiles, host, publicUrl: publicUrlOf(config.publicUrl), bridge: bridgeOf(config.bridge) }
+  return {
+    port,
+    profiles,
+    host,
+    publicUrl: publicUrlOf(config.publicUrl),
+    bridge: bridgeOf(config.bridge),
+    mcpTools: mcpToolsOf(config.mcpTools),
+  }
+}
+
+/**
+ * Whether relayed profiles offer tools answered by other MCP servers.
+ *
+ * On by default: the connectors mounted in this Harness are part of what a
+ * remote agent is given, and a profile can still say `mcpTools: false` for
+ * itself. The switch in Settings writes this top-level value; the per-profile
+ * key stays available in the config file as an override.
+ *
+ * @param {unknown} value
+ * @returns {boolean}
+ */
+function mcpToolsOf(value) {
+  if (value === undefined || value === null) return true
+  if (typeof value !== 'boolean') throw new Error('relay-mcp: mcpTools must be true or false')
+  return value
 }
 
 /**

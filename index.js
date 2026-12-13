@@ -183,13 +183,15 @@ export function apply(ctx, config) {
    * ordinary field restarts this row, which is exactly what makes a new profile
    * appear: `apply` runs again and builds its Session, listener and endpoint.
    */
-  async function save(profiles) {
+  async function save(patch) {
     const editor = ctx.get('configEditor')
     const entry = ctx.fiber?.entry
     if (typeof editor?.edit !== 'function' || entry === undefined) {
       throw new Error('this Harness does not expose the config editor, so profiles cannot be saved here')
     }
-    await editor.edit(entry, (current) => ({ ...current, profiles }))
+    // A patch, not a whole config: the settings page may be changing the profile
+    // list or one global switch, and everything it did not mention must survive.
+    await editor.edit(entry, (current) => ({ ...current, ...patch }))
   }
 
   /** Workspaces a new profile can be placed in. */
@@ -352,9 +354,9 @@ let bridge = null
           ...(profile.exclude === undefined ? {} : { exclude: profile.exclude }),
           turnMode: profile.turnMode ?? true,
           // Another program's tools are not the Harness's to sandbox, but they
-          // are part of what this machine can do; a profile gets them unless it
-          // says `mcpTools: false`.
-          mcpTools: profile.mcpTools !== false,
+          // are part of what this machine can do. The installation-wide switch
+          // decides, and a profile's own key overrides it either way.
+          mcpTools: profile.mcpTools ?? settings.mcpTools,
           ...(typeof profile.turnIdleMs === 'number' ? { turnIdleMs: profile.turnIdleMs } : {}),
           title: profile.title ?? profile.name ?? profile.id,
           ...(profile.access === undefined ? {} : { access: profile.access }),
@@ -382,7 +384,7 @@ let bridge = null
               title: profile.title ?? profile.name,
               cwd: profile.cwd,
               access: profile.access,
-              mcpTools: profile.mcpTools !== false,
+              mcpTools: profile.mcpTools ?? settings.mcpTools,
             }),
             listTools: () => harness.listTools(),
             callTool: (tool, args, signal) => harness.callTool(tool, args, signal),

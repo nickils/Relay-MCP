@@ -20,6 +20,9 @@
 #                is active (default true). It needs <dsh home>/mcp/bridge.json from
 #                the deployment, starts without a console window, and restarts if
 #                it dies. false leaves the transport to whatever else supervises it.
+#   mcpTools     offer tools answered by other MCP servers to every profile
+#                (default true). The Tools switch in Settings writes this; a
+#                profile's own mcpTools key overrides it either way.
 #
 # Per profile:
 #   cwd          the workspace this profile belongs to — required, and there is

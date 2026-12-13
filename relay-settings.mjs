@@ -10,6 +10,7 @@
  *   create   add a profile, after the same checks startup runs
  *   update   rename a profile, or change its access level
  *   remove   drop a profile, forget its bearer, archive its chat
+ *   tools    turn the installation-wide "MCP server tools" switch on or off
  *   reveal   hand back the bearer of one profile, on an explicit click
  *   rotate   mint a new bearer for one profile, invalidating the old one
  *
@@ -84,7 +85,7 @@ const messageOf = (error) => (error instanceof Error ? error.message : String(er
  *   webServer: object,
  *   config: () => { port: number, host: string, profiles: Array<Record<string, any>> },
  *   describe: (id: string) => { sessionId: string, running: boolean, url: string | null, error: string | null },
- *   save: (profiles: Array<Record<string, unknown>>) => Promise<void>,
+ *   save: (patch: { profiles?: Array<Record<string, unknown>>, mcpTools?: boolean }) => Promise<void>,
  *   canSave: () => boolean,
  *   workspaces: () => Array<{ id: string, title: string, path: string }>,
  *   presets: () => Array<{ value: string, label: string }>,
@@ -134,6 +135,9 @@ export function installSettings(hooks) {
       writable: hooks.canSave(),
       presets: hooks.presets(),
       workspaces: hooks.workspaces(),
+      // The installation-wide switch. A profile may still carry its own
+      // `mcpTools` in the config file, which overrides this either way.
+      mcpTools: config.mcpTools !== false,
       profiles,
     }
   }
@@ -196,7 +200,7 @@ export function installSettings(hooks) {
    */
   const commit = async (profiles) => {
     rule(() => validateConfig({ ...hooks.config(), profiles }))
-    await hooks.save(profiles)
+    await hooks.save({ profiles })
     return await view(profiles)
   }
 
@@ -256,7 +260,7 @@ export function installSettings(hooks) {
       // failed, the old order skipped the cleanup of a profile that was already
       // gone from the config — leaving its bearer file behind.
       rule(() => validateConfig({ ...hooks.config(), profiles }))
-      await hooks.save(profiles)
+      await hooks.save({ profiles })
       // The bearer file must not outlive the profile it belonged to. The plugin
       // also stops listening, so this is cleanup, not revocation.
       try { hooks.endpoints.forget(profile.id) } catch (error) { log(`cannot delete the bearer file: ${messageOf(error)}`) }
@@ -268,6 +272,26 @@ export function installSettings(hooks) {
         log(`cannot archive the chat of ${profile.id}: ${messageOf(error)}`)
       }
       return await view(profiles)
+    },
+
+    /**
+     * The installation-wide switch for tools answered by other MCP servers.
+     *
+     * Only this one field is written, so the profile list and every other field
+     * are left exactly as the file has them — the config editor merges the patch
+     * into the row it already holds.
+     */
+    async tools(payload) {
+      requireWritable()
+      if (typeof payload?.mcpTools !== 'boolean') {
+        throw badRequest('the request must say whether to offer MCP server tools')
+      }
+      const next = { ...hooks.config(), mcpTools: payload.mcpTools }
+      rule(() => validateConfig(next))
+      await hooks.save({ mcpTools: payload.mcpTools })
+      // Saving restarts this row, so answer from what was written rather than
+      // from a config that is already being replaced.
+      return await view()
     },
 
     async reveal(payload) {
