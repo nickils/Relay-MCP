@@ -7,12 +7,14 @@
   "main": "./index.js",
   "exports": {
     ".": "./index.js",
+    "./client": "./client.js",
     "./harness": "./relay-harness.mjs",
     "./server": "./relay-server.mjs",
     "./package.json": "./package.json"
   },
   "files": [
     "index.js",
+    "client.js",
     "relay-harness.mjs",
     "relay-server.mjs",
     "cordis.patch.yml",
@@ -21,6 +23,13 @@
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-slots"
+      ]
     }
   },
   "engines": {

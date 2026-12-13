@@ -57,7 +57,9 @@ editing the endpoint file (the token is re-read per request, so no restart is ne
 Turn mode records the work, not a conversation. A burst of relayed calls becomes **one Harness turn**:
 
 ```
-turn/start → step/start → [tool/call → tool/result …] → step/end → turn/end
+turn/start → step/start
+           → [ assistant/message (the request) → tool/call → tool/result … ]
+           → step/end → turn/end
 ```
 
 The chat then shows that turn with the tools that actually ran, their arguments and their output — the
@@ -65,15 +67,33 @@ whole point of routing through `ctx.tools.execute` with log coordinates instead 
 closes itself when the remote agent has been quiet for `turnIdleMs`, so a gap for thinking does not
 scatter one piece of work across many turns.
 
+The `assistant/message` is not decoration. The v4 Session format only accepts a `tool/call` that an
+assistant message advertised first, with the same call id and byte-identical arguments; a log without it
+is *corrupt* and the Session cannot be resumed. That message carries the request and nothing else, under
+`provider: "relay"`, `model: "remote-agent"` — the call really was requested, and the model behind it is
+not running here, so it is not credited to a local one.
+
 Two things it will not do:
 
-- **It never writes an assistant message.** The remote model's words are not transmitted over MCP, and
-  inventing them would put fiction in your log. A recorded turn has tools and no reply.
+- **It never writes assistant text.** The remote model's words are not transmitted over MCP, and inventing
+  them would put fiction in your log. A recorded turn has requests and tools, and no reply.
 - **It never joins a turn that is already open.** If you send a prompt into that chat and the agent loop
   starts its own turn, relayed calls stay out of the log until it finishes instead of forging steps into
   somebody else's turn.
 
+If a call throws after its request was recorded, the harness closes the pair the way the loop's own repair
+does (an ordinary failure when the call started, the format's `TOOL_NOT_STARTED` repair when it did not),
+because a dangling announcement is exactly the corruption described above.
+
 Set `turnMode: false` to keep the chat untouched and run every call silently.
+
+### In the app
+
+The browser half (`client.js`) registers one `conversation.composer` chain entry for `relay-*` Sessions,
+so opening a Relay chat shows a card where the composer would be: the other end of this chat is a remote
+agent, and a draft typed here would reach nobody. That is the conversation's own documented takeover
+mechanism, not a patched editor, and it matches on the `relay-` session-id prefix this plugin always
+assigns. Sessions that are not Relay profiles are untouched.
 
 ## Security model
 
@@ -86,10 +106,11 @@ Set `turnMode: false` to keep the chat untouched and run every call silently.
 
 ## Current state
 
-Working: bearer-gated endpoint, profile Sessions with resume, turn mode, per-profile exclusions, 33 tests.
+Working: bearer-gated endpoint, profile Sessions with resume, turn mode, a composer that is closed for
+Relay chats, per-profile exclusions, 38 tests.
 
-Not built yet: the model-picker marker and composer lock for a Relay chat (so it cannot be typed into as
-if a local model would answer), profile creation from the UI, and per-profile public publishing.
+Not built yet: the model-picker marker, profile creation from the UI, per-profile public publishing, and
+bearer rotation from the UI.
 
 ## Development
 

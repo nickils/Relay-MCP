@@ -73,6 +73,31 @@ describe('createProfileHarness', () => {
     assert.equal(state.creates.length, 0)
   })
 
+  it('waits out a Session its previous instance is still releasing', async () => {
+    const { ctx, state, agent } = harnessStub()
+    let attempts = 0
+    ctx.agents.resume = async () => {
+      attempts += 1
+      // A reload disposes the previous Agent asynchronously: the first tries lose that race.
+      if (attempts < 3) throw new Error('session "relay-main" already exists')
+      return { agent }
+    }
+    const profile = createProfileHarness(ctx, { profileId: 'main', cwd: 'C:\\work\\main' })
+    await profile.listTools()
+    assert.equal(attempts, 3)
+    assert.equal(state.creates.length, 0)
+    assert.deepEqual(profile.stats(), { session: 'relay-main', turn: null })
+  })
+
+  it('reports why a profile could not connect instead of serving zero tools in silence', async () => {
+    const { ctx } = harnessStub()
+    ctx.agents.resume = async () => { throw new Error('session "relay-main" already exists') }
+    ctx.agents.create = async () => { throw new Error('session "relay-main" already exists') }
+    const profile = createProfileHarness(ctx, { profileId: 'main', cwd: 'C:\\work\\main' })
+    await assert.rejects(() => profile.listTools(), /is not usable/)
+    assert.match(profile.stats().error, /resume: .*already exists; create: .*already exists/)
+  })
+
   it('lists registry tools and hides the human/interactive ones', async () => {
     const { ctx } = harnessStub()
     const profile = createProfileHarness(ctx, { profileId: 'main', cwd: 'C:\\work\\main' })
@@ -113,9 +138,17 @@ describe('createProfileHarness', () => {
 /** A Host stub whose Agent has a Session that records every appended event. */
 function turnStub({ boundary = { openTurnStartSeq: null, lastTurn: 0 } } = {}) {
   const appended = []
+  const session = {
+    append: (type, data, opts) => {
+      appended.push({ type, data, opts, seq: appended.length })
+      return { type, data, seq: appended.length - 1 }
+    },
+    get seq() { return appended.length },
+    async readEvents() { return appended.map((event) => ({ ...event, data: event.data })) },
+  }
   const agent = {
     async runMaintenance(operation) { return operation(new AbortController().signal) },
-    session: { append: (type, data) => { appended.push({ type, data }); return { type, data, seq: appended.length } } },
+    session,
   }
   const state = { appended, executes: [], boundary }
   const ctx = {
@@ -143,10 +176,27 @@ describe('turn mode', () => {
     const profile = createProfileHarness(ctx, { profileId: 'main', cwd: 'C:\\work\\main', turnIdleMs: 10_000 })
     await profile.callTool('pwsh', { command: 'echo hi' }, undefined)
 
-    assert.deepEqual(types(state), ['turn/start', 'step/start'])
+    assert.deepEqual(types(state), ['turn/start', 'step/start', 'assistant/message'])
     assert.deepEqual(state.appended[0].data, { turn: 1 })
     assert.deepEqual(state.appended[1].data, { turn: 1, step: 1 })
     assert.deepEqual(state.executes[0].log, { turn: 1, step: 1 })
+    profile.close()
+  })
+
+  it('advertises the request before the call, with the same id and arguments', async () => {
+    const { ctx, state } = turnStub()
+    const profile = createProfileHarness(ctx, { profileId: 'main', cwd: 'C:\\work\\main', turnIdleMs: 10_000 })
+    await profile.callTool('pwsh', { command: 'echo hi' }, undefined)
+
+    const announced = state.appended[2].data
+    const call = state.executes[0].calls[0]
+    assert.equal(announced.turn, 1)
+    assert.equal(announced.step, 1)
+    assert.equal(announced.message.role, 'assistant')
+    assert.deepEqual(announced.message.source, { kind: 'model', provider: 'relay', model: 'remote-agent' })
+    assert.deepEqual(announced.message.content, [{ type: 'tool-call', id: call.id, name: 'pwsh', arguments: call.arguments }])
+    assert.deepEqual(announced.stream, [])
+    assert.equal(state.appended[2].opts.surfaceOp, 'append')
     profile.close()
   })
 
@@ -155,8 +205,11 @@ describe('turn mode', () => {
     const profile = createProfileHarness(ctx, { profileId: 'main', cwd: 'C:\\work\\main', turnIdleMs: 10_000 })
     await profile.callTool('pwsh', { command: 'one', description: 'd' }, undefined)
     await profile.callTool('pwsh', { command: 'two', description: 'd' }, undefined)
-    assert.deepEqual(types(state), ['turn/start', 'step/start'])
+    assert.deepEqual(types(state), ['turn/start', 'step/start', 'assistant/message', 'assistant/message'])
     assert.deepEqual(state.executes.map((run) => run.log), [{ turn: 1, step: 1 }, { turn: 1, step: 1 }])
+    const ids = state.appended.filter((event) => event.type === 'assistant/message')
+      .map((event) => event.data.message.content[0].id)
+    assert.deepEqual(ids, state.executes.map((run) => run.calls[0].id), 'each announcement names its own call')
     profile.close()
   })
 
@@ -165,9 +218,9 @@ describe('turn mode', () => {
     const profile = createProfileHarness(ctx, { profileId: 'main', cwd: 'C:\\work\\main', turnIdleMs: 5 })
     await profile.callTool('pwsh', { command: 'echo hi' }, undefined)
     await new Promise((resolve) => setTimeout(resolve, 40))
-    assert.deepEqual(types(state), ['turn/start', 'step/start', 'step/end', 'turn/end'])
-    assert.deepEqual(state.appended[3].data, { turn: 1, reason: { kind: 'completed' } })
-    assert.deepEqual(profile.stats(), { turn: null })
+    assert.deepEqual(types(state), ['turn/start', 'step/start', 'assistant/message', 'step/end', 'turn/end'])
+    assert.deepEqual(state.appended[4].data, { turn: 1, reason: { kind: 'completed' } })
+    assert.equal(profile.stats().turn, null)
   })
 
   it('numbers the next burst after the turns already in the log', async () => {
@@ -202,5 +255,39 @@ describe('turn mode', () => {
     const result = await profile.callTool('pwsh', { command: 'echo hi' }, undefined)
     assert.deepEqual(result, { isError: false, result: 'ran' })
     assert.equal(state.executes[0].log, undefined)
+  })
+
+  it('closes an advertised call that started but never reported', async () => {
+    const { ctx, state } = turnStub()
+    ctx.tools.execute = async (input) => {
+      const call = input.calls[0]
+      state.appended.push({ type: 'tool/call', data: { turn: 1, step: 1, callId: call.id, name: call.name, arguments: call.arguments } })
+      throw new Error('pipeline exploded')
+    }
+    const profile = createProfileHarness(ctx, { profileId: 'main', cwd: 'C:\\work\\main' })
+    await assert.rejects(() => profile.callTool('pwsh', { command: 'echo hi' }, undefined), /pipeline exploded/)
+
+    const repair = state.appended.at(-1)
+    const call = state.appended.find((event) => event.type === 'tool/call')
+    assert.equal(repair.type, 'tool/result')
+    assert.equal(repair.data.message.source.callId, call.data.callId)
+    assert.equal(repair.data.message.isError, true)
+    assert.equal(repair.data.error, undefined, 'a started call carries an ordinary failure')
+    profile.close()
+  })
+
+  it('closes an advertised call that never started with the format repair', async () => {
+    const { ctx, state } = turnStub()
+    ctx.tools.execute = async () => { throw new Error('registry refused') }
+    const profile = createProfileHarness(ctx, { profileId: 'main', cwd: 'C:\\work\\main' })
+    await assert.rejects(() => profile.callTool('pwsh', { command: 'echo hi' }, undefined), /registry refused/)
+
+    const repair = state.appended.at(-1)
+    const announced = state.appended.find((event) => event.type === 'assistant/message')
+    assert.equal(repair.type, 'tool/result')
+    assert.equal(repair.data.message.source.callId, announced.data.message.content[0].id)
+    assert.deepEqual(repair.data.error, { name: 'ToolNotStartedError', code: 'TOOL_NOT_STARTED' })
+    assert.match(repair.data.message.id, /^interrupted-tool-result-/)
+    profile.close()
   })
 })

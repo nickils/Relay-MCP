@@ -30,6 +30,29 @@ export const sessionIdFor = (profileId) => `relay-${profileId}`
  */
 export const DEFAULT_TURN_IDLE_MS = 60_000
 
+/** How often a profile retries its Session before concluding it cannot start. */
+const RESOLVE_ATTEMPTS = 5
+const RESOLVE_RETRY_MS = 300
+
+/**
+ * Attribution recorded on a relayed request. The call really was requested; the
+ * model behind it is not running here and is not named to us, so it is not
+ * credited to any local provider.
+ */
+const RELAY_PROVIDER = 'relay'
+const RELAY_MODEL = 'remote-agent'
+
+const delay = (ms) => new Promise((resolve) => {
+  const timer = setTimeout(resolve, ms)
+  timer.unref?.()
+})
+
+/**
+ * Whether a resume failure means "another Agent still owns this Session", which
+ * clears once that instance finishes going away, rather than "no such Session".
+ */
+const isContention = (message) => /already exists|already live|in use|locked|busy/i.test(message)
+
 /**
  * Tools a remote agent must not reach: the ones that expect a human in this
  * room, or that manage this very installation. Everything else is fair game.
@@ -80,6 +103,8 @@ export function createProfileHarness(ctx, options) {
   let pending
   /** @type {object | undefined} */
   let live
+  /** Last reason the profile could not resolve its Session, kept for `/health`. */
+  let failure
   /**
    * The burst currently being recorded into the Session log:
    * `{ agent, turn, step, timer }`, or undefined while nothing is running.
@@ -93,35 +118,57 @@ export function createProfileHarness(ctx, options) {
     if (pending) return pending
 
     pending = (async () => {
-      const existing = ctx.agents.get(sessionId)
-      if (existing) { live = existing; log('attached to the live Agent'); return existing }
-
       const preset = await resolvePreset()
       const mount = preset === undefined ? undefined : async (agentCtx) => { await ctx.agentPresets.mount(agentCtx, preset) }
+      const errors = []
 
-      // A persisted Session from an earlier run is resumed so the profile keeps
-      // its history and workspace instead of starting over. `resume` takes an
-      // options object ({ resumeSessionId, setup }), not a bare id.
+      // A reload disposes the previous instance's Agent asynchronously, and the
+      // store refuses to hand out the same Session twice. A few short retries
+      // turn that race into a delay instead of an endpoint that serves nothing.
+      for (let attempt = 0; attempt < RESOLVE_ATTEMPTS; attempt += 1) {
+        if (attempt > 0) await delay(RESOLVE_RETRY_MS)
+
+        const existing = ctx.agents.get(sessionId)
+        if (existing) { live = existing; failure = undefined; log('attached to the live Agent'); return existing }
+
+        // A persisted Session from an earlier run is resumed so the profile keeps
+        // its history and workspace instead of starting over. `resume` takes an
+        // options object ({ resumeSessionId, setup }), not a bare id.
+        try {
+          const handle = await ctx.agents.resume({
+            resumeSessionId: sessionId,
+            ...(mount === undefined ? {} : { setup: mount }),
+          })
+          live = handle.agent ?? handle
+          failure = undefined
+          log('resumed the persisted Session')
+          return live
+        } catch (error) {
+          const message = messageOf(error)
+          errors.push(message)
+          log(`resume attempt ${attempt + 1} failed (${message})`)
+          // Only a closing instance is worth waiting for; a Session that simply
+          // does not exist yet is created right away.
+          if (!isContention(message)) break
+        }
+      }
+
       try {
-        const handle = await ctx.agents.resume({
-          resumeSessionId: sessionId,
+        const handle = await ctx.agents.create({
+          sessionId,
+          meta: { cwd, ...(preset === undefined ? {} : { agentPreset: preset }) },
           ...(mount === undefined ? {} : { setup: mount }),
         })
         live = handle.agent ?? handle
-        log('resumed the persisted Session')
+        failure = undefined
+        log(`created Session ${sessionId} in ${cwd}`)
         return live
       } catch (error) {
-        log(`no resumable Session (${error instanceof Error ? error.message : String(error)}); creating one`)
+        // Report both halves: a resume failure followed by "already exists" is
+        // the signature of a Session whose Agent is still going away.
+        failure = `resume: ${errors.at(-1) ?? 'no attempt'}; create: ${messageOf(error)}`
+        throw new Error(`profile ${profileId} is not usable: ${failure}`)
       }
-
-      const handle = await ctx.agents.create({
-        sessionId,
-        meta: { cwd, ...(preset === undefined ? {} : { agentPreset: preset }) },
-        ...(mount === undefined ? {} : { setup: mount }),
-      })
-      live = handle.agent ?? handle
-      log(`created Session ${sessionId} in ${cwd}`)
-      return live
     })().finally(() => { pending = undefined })
 
     return pending
@@ -154,10 +201,16 @@ export function createProfileHarness(ctx, options) {
     const agent = await resolveAgent()
     return agent.runMaintenance(async (maintenanceSignal) => {
       const operation = signal === undefined ? maintenanceSignal : AbortSignal.any([signal, maintenanceSignal])
-      const coordinates = openBurst(agent)
+      const callId = `relay-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+      const argumentsJson = JSON.stringify(args ?? {})
+      let coordinates = openBurst(agent)
+      if (coordinates !== undefined) {
+        // A call is only logged when its request could be advertised first.
+        if (!announceCall(agent, coordinates, callId, name, argumentsJson)) coordinates = undefined
+      }
       try {
         const batch = await ctx.agents.withInitiator(agent, () => ctx.tools.execute({
-          calls: [{ type: 'tool-call', id: `relay-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, name, arguments: JSON.stringify(args ?? {}) }],
+          calls: [{ type: 'tool-call', id: callId, name, arguments: argumentsJson }],
           agent,
           signal: operation,
           // `log` is what commits the call into the profile chat's turn. The
@@ -168,11 +221,82 @@ export function createProfileHarness(ctx, options) {
         const outcome = batch?.results?.[0]
         if (outcome === undefined) throw new Error(`the tool registry returned no outcome for ${name}`)
         return outcome.result
+      } catch (error) {
+        // The announcement is already durable. A call that never started, or one
+        // that started and never reported, would leave the log unreadable on the
+        // next resume, so close it here exactly the way the loop's own repair does.
+        if (coordinates !== undefined) await closeUnfinishedCall(agent, coordinates, callId)
+        throw error
       } finally {
         // A burst is ended by quiet, not by a single call finishing.
         if (coordinates !== undefined) scheduleIdleClose()
       }
     })
+  }
+
+  /**
+   * Record the remote agent's request itself. The v4 log format requires every
+   * `tool/call` to be advertised by an `assistant/message` carrying that exact
+   * call block first, so a call logged without it makes the Session unreadable.
+   * The message has no text: only the request is ours to state, not the words
+   * the remote model wrote around it.
+   */
+  function announceCall(agent, { turn, step }, callId, name, argumentsJson) {
+    try {
+      record(agent, 'assistant/message', {
+        turn,
+        step,
+        message: {
+          id: `relay-request-${callId}`,
+          role: 'assistant',
+          source: { kind: 'model', provider: RELAY_PROVIDER, model: RELAY_MODEL },
+          content: [{ type: 'tool-call', id: callId, name, arguments: argumentsJson }],
+        },
+        stream: [],
+      }, { surfaceOp: 'append' })
+      return true
+    } catch (error) {
+      // Without the announcement the coordinates are unusable: fall back to an
+      // unlogged call rather than write half a lifecycle.
+      log(`cannot announce the call (${messageOf(error)}); it runs unlogged`)
+      return false
+    }
+  }
+
+  /** Close an announced call that produced no result, so the log still loads. */
+  async function closeUnfinishedCall(agent, { turn, step }, callId) {
+    try {
+      const events = await agent.session.readEvents()
+      const mine = events.filter((event) => (
+        (event.type === 'tool/call' && event.data.callId === callId)
+        || (event.type === 'tool/result' && event.data.message.source?.callId === callId)
+      ))
+      if (mine.some((event) => event.type === 'tool/result')) return
+      const started = mine.some((event) => event.type === 'tool/call')
+      const message = {
+        id: `${started ? 'relay-failed' : 'interrupted'}-tool-result-${callId}-${agent.session.seq}`,
+        role: 'tool',
+        source: { kind: 'tool', callId },
+        toolCallId: callId,
+        isError: true,
+        content: [{
+          type: 'text',
+          text: started
+            ? 'The call was interrupted before it reported a result.'
+            : 'The tool call was interrupted before the Harness recorded it as started. Retry it if it is still needed.',
+        }],
+      }
+      record(agent, 'tool/result', {
+        turn,
+        step,
+        message,
+        // The exact repair identity the format reader accepts for a call that
+        // never started; a started call carries the ordinary failure instead.
+        ...(started ? {} : { error: { name: 'ToolNotStartedError', code: 'TOOL_NOT_STARTED' } }),
+      }, { surfaceOp: 'append' })
+    } catch (error) {
+      log(`cannot close the unfinished call ${callId}: ${messageOf(error)}`)
+    }
   }
 
   /**
@@ -243,13 +367,14 @@ export function createProfileHarness(ctx, options) {
   }
 
   /** Append one Session event under the profile's initiator, when that scope is available. */
-  function record(agent, type, data) {
+  function record(agent, type, data, opts) {
     const session = agent.session
+    const append = () => (opts === undefined ? session.append(type, data) : session.append(type, data, opts))
     if (typeof ctx.agents?.withInitiator === 'function') {
-      ctx.agents.withInitiator(agent, () => session.append(type, data))
+      ctx.agents.withInitiator(agent, append)
       return
     }
-    session.append(type, data)
+    append()
   }
 
   const messageOf = (error) => (error instanceof Error ? error.message : String(error))
@@ -264,9 +389,11 @@ export function createProfileHarness(ctx, options) {
     /** Close an open burst; the Host plugin calls this on unload. */
     close: () => { finishBurst() },
     /** Small, safe snapshot for the endpoint's health route. */
-    stats: () => (burst === undefined
-      ? { turn: null }
-      : { turn: { number: burst.turn, step: burst.step } }),
+    stats: () => ({
+      session: live === undefined ? 'not connected' : sessionId,
+      ...(failure === undefined ? {} : { error: failure }),
+      ...(burst === undefined ? { turn: null } : { turn: { number: burst.turn, step: burst.step } }),
+    }),
     get agent() { return live },
   }
 }
