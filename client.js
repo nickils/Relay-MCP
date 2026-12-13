@@ -604,11 +604,14 @@ window.__ModuleLoader__.load({
 
     exports.name = 'relay-mcp-client'
     /**
-     * Only what both jobs truly need. `conversation`, `slots`, `locale` and
-     * `uiWorkspace` are read through `ctx.get`, so a Host that lacks one still
-     * gets the other job instead of the whole plugin staying inactive.
+     * The two services both jobs are built on: `sessions` drives the composer
+     * block, `conversation` owns the block registry, and `slots` is what a
+     * settings page is. Declaring them keeps the proven property-access path.
+     * `locale` and `uiWorkspace` stay optional and are read through `ctx.get`,
+     * so a Host that lacks them loses a language and a folder picker, not the
+     * page.
      */
-    exports.inject = ['sessions']
+    exports.inject = ['sessions', 'conversation', 'slots']
 
     /** @param {import('@deepseek-ai/cordis').Context} ctx - browser context. */
     exports.apply = function apply(ctx) {
