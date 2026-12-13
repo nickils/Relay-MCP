@@ -112,6 +112,230 @@ window.__ModuleLoader__.load({
       composerReason: '由远程代理驱动 — 在此输入无人接收。',
     }
 
+    const DE = {
+      sectionTitle: 'Relay MCP',
+      lead: 'Ein Relay-Profil ist ein Chat in einem Arbeitsbereich deiner Wahl, gesteuert von einem Agenten am anderen Ende eines MCP-Endpunkts. Die Werkzeuge führt das Harness aus, daher gelten weiterhin deine Freigaben, die Sandbox und der Arbeitsbereich.',
+      profilesHeading: 'Profile',
+      noProfiles: 'Noch keine Profile. Unten eines anlegen.',
+      newHeading: 'Neues Profil',
+      name: 'Name',
+      nameHint: 'Wie der Chat in seinem Arbeitsbereich heißt.',
+      workspace: 'Arbeitsbereich',
+      workspaceHint: 'Arbeitsbereich wählen',
+      noWorkspace: 'Es gibt noch keinen Arbeitsbereich für ein Profil. Lege zuerst einen in der Seitenleiste an — ein Relay-Profil ist ein Chat in einem Arbeitsbereich und kann keinen erfinden.',
+      access: 'Zugriff',
+      accessDefault: 'Standard dieses Harness',
+      create: 'Profil anlegen',
+      rename: 'Umbenennen',
+      showToken: 'Token anzeigen',
+      hideToken: 'Token verbergen',
+      copy: 'Kopieren',
+      copied: 'Kopiert.',
+      remove: 'Entfernen',
+      confirmRemove: 'Dieses Profil entfernen und seinen Chat archivieren?',
+      cancel: 'Abbrechen',
+      save: 'Speichern',
+      notWritable: 'Dieses Harness stellt den Konfigurationseditor nicht bereit, daher lassen sich Profile hier nicht ändern. Bearbeite stattdessen die Zeile des Plugins in cordis.patch.yml.',
+      created: 'Profil angelegt. Es bedient, sobald sein Chat existiert.',
+      saved: 'Profil gespeichert.',
+      removed: 'Profil entfernt. Sein Chat wurde archiviert.',
+      rotated: 'Neues Token erzeugt. Das alte funktioniert sofort nicht mehr.',
+      serving: 'Bedient',
+      notServing: 'Nicht bedient',
+      notPublishedHint: 'Nur auf diesem Rechner erreichbar. Setze publicUrl in der Konfiguration dieses Plugins, um eine Adresse für entfernte Agenten zu veröffentlichen.',
+      tokenWarning: 'Wer dieses Token hat, kann die Werkzeuge dieses Profils auf diesem Rechner nutzen.',
+      rotate: 'Neues Token',
+      composerReason: 'Von einem entfernten Agenten gesteuert — Eingaben erreichen niemanden.',
+    }
+
+    const ES = {
+      sectionTitle: 'Relay MCP',
+      lead: 'Un perfil de Relay es un chat en un espacio de trabajo que elijas, controlado por un agente al otro lado de un endpoint MCP. Las herramientas las ejecuta Harness, así que tus aprobaciones, la caja de arena y el espacio de trabajo siguen aplicándose.',
+      profilesHeading: 'Perfiles',
+      noProfiles: 'Aún no hay perfiles. Crea uno abajo.',
+      newHeading: 'Nuevo perfil',
+      name: 'Nombre',
+      nameHint: 'Cómo se llama el chat en su espacio de trabajo.',
+      workspace: 'Espacio de trabajo',
+      workspaceHint: 'Elige un espacio de trabajo',
+      noWorkspace: 'Todavía no hay ningún espacio de trabajo donde poner un perfil. Crea uno en la barra lateral primero: un perfil de Relay es un chat dentro de un espacio de trabajo y no puede inventarlo.',
+      access: 'Acceso',
+      accessDefault: 'Valor predeterminado de este Harness',
+      create: 'Crear perfil',
+      rename: 'Renombrar',
+      showToken: 'Mostrar token',
+      hideToken: 'Ocultar token',
+      copy: 'Copiar',
+      copied: 'Copiado.',
+      remove: 'Eliminar',
+      confirmRemove: '¿Eliminar este perfil y archivar su chat?',
+      cancel: 'Cancelar',
+      save: 'Guardar',
+      notWritable: 'Este Harness no expone el editor de configuración, así que los perfiles no pueden cambiarse aquí. Edita la fila del plugin en cordis.patch.yml.',
+      created: 'Perfil creado. Empieza a servir en cuanto exista su chat.',
+      saved: 'Perfil guardado.',
+      removed: 'Perfil eliminado. Su chat se archivó.',
+      rotated: 'Nuevo token generado. El anterior deja de funcionar de inmediato.',
+      serving: 'Sirviendo',
+      notServing: 'Sin servir',
+      notPublishedHint: 'Solo accesible en esta máquina. Define publicUrl en la configuración del plugin para publicar una dirección que un agente remoto pueda usar.',
+      tokenWarning: 'Quien tenga este token puede usar las herramientas de este perfil en esta máquina.',
+      rotate: 'Nuevo token',
+      composerReason: 'Controlado por un agente remoto: escribir no llega a nadie.',
+    }
+
+    const FR = {
+      sectionTitle: 'Relay MCP',
+      lead: 'Un profil Relay est une conversation dans un espace de travail que vous choisissez, pilotée par un agent à l’autre bout d’un point de terminaison MCP. Les outils sont exécutés par Harness : vos approbations, le bac à sable et l’espace de travail s’appliquent toujours.',
+      profilesHeading: 'Profils',
+      noProfiles: 'Aucun profil pour l’instant. Créez-en un ci-dessous.',
+      newHeading: 'Nouveau profil',
+      name: 'Nom',
+      nameHint: 'Le nom de la conversation dans son espace de travail.',
+      workspace: 'Espace de travail',
+      workspaceHint: 'Choisir un espace de travail',
+      noWorkspace: 'Aucun espace de travail n’existe encore pour y placer un profil. Créez-en un dans la barre latérale : un profil Relay est une conversation dans un espace de travail, il ne peut pas en inventer un.',
+      access: 'Accès',
+      accessDefault: 'Valeur par défaut de ce Harness',
+      create: 'Créer le profil',
+      rename: 'Renommer',
+      showToken: 'Afficher le jeton',
+      hideToken: 'Masquer le jeton',
+      copy: 'Copier',
+      copied: 'Copié.',
+      remove: 'Supprimer',
+      confirmRemove: 'Supprimer ce profil et archiver sa conversation ?',
+      cancel: 'Annuler',
+      save: 'Enregistrer',
+      notWritable: 'Ce Harness n’expose pas l’éditeur de configuration : les profils ne peuvent pas être modifiés ici. Modifiez plutôt la ligne du plugin dans cordis.patch.yml.',
+      created: 'Profil créé. Il sert dès que sa conversation existe.',
+      saved: 'Profil enregistré.',
+      removed: 'Profil supprimé. Sa conversation a été archivée.',
+      rotated: 'Nouveau jeton généré. L’ancien cesse de fonctionner immédiatement.',
+      serving: 'En service',
+      notServing: 'Hors service',
+      notPublishedHint: 'Accessible uniquement sur cette machine. Définissez publicUrl dans la configuration du plugin pour publier une adresse utilisable par un agent distant.',
+      tokenWarning: 'Toute personne qui détient ce jeton peut utiliser les outils de ce profil sur cette machine.',
+      rotate: 'Nouveau jeton',
+      composerReason: 'Piloté par un agent distant — taper ne parvient à personne.',
+    }
+
+    const JA = {
+      sectionTitle: 'Relay MCP',
+      lead: 'Relay プロファイルは、選んだワークスペース内のチャットで、MCP エンドポイントの向こう側にいるエージェントが操作します。ツールを実行するのは Harness なので、承認・サンドボックス・ワークスペースの制限はそのまま適用されます。',
+      profilesHeading: 'プロファイル',
+      noProfiles: 'まだプロファイルがありません。下で作成してください。',
+      newHeading: '新しいプロファイル',
+      name: '名前',
+      nameHint: 'ワークスペース内でのチャット名です。',
+      workspace: 'ワークスペース',
+      workspaceHint: 'ワークスペースを選択',
+      noWorkspace: 'プロファイルを置けるワークスペースがまだありません。先にサイドバーで作成してください。Relay プロファイルはワークスペース内のチャットであり、ワークスペース自体は作りません。',
+      access: 'アクセス権',
+      accessDefault: 'この Harness の既定値',
+      create: 'プロファイルを作成',
+      rename: '名前を変更',
+      showToken: 'トークンを表示',
+      hideToken: 'トークンを隠す',
+      copy: 'コピー',
+      copied: 'コピーしました。',
+      remove: '削除',
+      confirmRemove: 'このプロファイルを削除し、チャットをアーカイブしますか？',
+      cancel: 'キャンセル',
+      save: '保存',
+      notWritable: 'この Harness は設定エディターを公開していないため、ここでプロファイルは変更できません。cordis.patch.yml の該当行を直接編集してください。',
+      created: 'プロファイルを作成しました。チャットができ次第、配信を開始します。',
+      saved: 'プロファイルを保存しました。',
+      removed: 'プロファイルを削除しました。チャットはアーカイブ済みです。',
+      rotated: '新しいトークンを発行しました。古いトークンは直ちに無効になります。',
+      serving: '配信中',
+      notServing: '停止中',
+      notPublishedHint: 'このマシンからのみ到達できます。リモートのエージェントが使えるアドレスを公開するには、プラグイン設定で publicUrl を指定してください。',
+      tokenWarning: 'このトークンを持つ人は、このマシン上でこのプロファイルのツールを使えます。',
+      rotate: '新しいトークン',
+      composerReason: 'リモートのエージェントが操作中 — 入力しても誰にも届きません。',
+    }
+
+    const PT = {
+      sectionTitle: 'Relay MCP',
+      lead: 'Um perfil Relay é uma conversa em um workspace que você escolhe, conduzida por um agente do outro lado de um endpoint MCP. As ferramentas são executadas pelo Harness, então suas aprovações, o sandbox e o workspace continuam valendo.',
+      profilesHeading: 'Perfis',
+      noProfiles: 'Ainda não há perfis. Crie um abaixo.',
+      newHeading: 'Novo perfil',
+      name: 'Nome',
+      nameHint: 'Como a conversa aparece no workspace.',
+      workspace: 'Workspace',
+      workspaceHint: 'Escolha um workspace',
+      noWorkspace: 'Ainda não há workspace para colocar um perfil. Crie um na barra lateral primeiro — um perfil Relay é uma conversa dentro de um workspace e não pode criar um.',
+      access: 'Acesso',
+      accessDefault: 'Padrão deste Harness',
+      create: 'Criar perfil',
+      rename: 'Renomear',
+      showToken: 'Mostrar token',
+      hideToken: 'Ocultar token',
+      copy: 'Copiar',
+      copied: 'Copiado.',
+      remove: 'Remover',
+      confirmRemove: 'Remover este perfil e arquivar sua conversa?',
+      cancel: 'Cancelar',
+      save: 'Salvar',
+      notWritable: 'Este Harness não expõe o editor de configuração, então perfis não podem ser alterados aqui. Edite a linha do plugin em cordis.patch.yml.',
+      created: 'Perfil criado. Ele começa a servir assim que a conversa existir.',
+      saved: 'Perfil salvo.',
+      removed: 'Perfil removido. A conversa foi arquivada.',
+      rotated: 'Novo token gerado. O antigo para de funcionar imediatamente.',
+      serving: 'Servindo',
+      notServing: 'Sem servir',
+      notPublishedHint: 'Acessível apenas nesta máquina. Defina publicUrl na configuração do plugin para publicar um endereço que um agente remoto possa usar.',
+      tokenWarning: 'Quem tiver este token pode usar as ferramentas deste perfil nesta máquina.',
+      rotate: 'Novo token',
+      composerReason: 'Conduzido por um agente remoto — digitar não chega a ninguém.',
+    }
+
+    const RU = {
+      sectionTitle: 'Relay MCP',
+      lead: 'Профиль Relay — это чат в выбранном рабочем пространстве, которым управляет агент на другом конце конечной точки MCP. Инструменты выполняет Harness, поэтому ваши подтверждения, песочница и рабочее пространство по-прежнему действуют.',
+      profilesHeading: 'Профили',
+      noProfiles: 'Профилей пока нет. Создайте ниже.',
+      newHeading: 'Новый профиль',
+      name: 'Имя',
+      nameHint: 'Как чат называется в своём рабочем пространстве.',
+      workspace: 'Рабочее пространство',
+      workspaceHint: 'Выберите рабочее пространство',
+      noWorkspace: 'Рабочего пространства для профиля ещё нет. Сначала создайте его на боковой панели — профиль Relay это чат внутри рабочего пространства, он не может его создать.',
+      access: 'Доступ',
+      accessDefault: 'По умолчанию в этом Harness',
+      create: 'Создать профиль',
+      rename: 'Переименовать',
+      showToken: 'Показать токен',
+      hideToken: 'Скрыть токен',
+      copy: 'Копировать',
+      copied: 'Скопировано.',
+      remove: 'Удалить',
+      confirmRemove: 'Удалить этот профиль и архивировать его чат?',
+      cancel: 'Отмена',
+      save: 'Сохранить',
+      notWritable: 'Этот Harness не предоставляет редактор конфигурации, поэтому профили здесь изменить нельзя. Отредактируйте строку плагина в cordis.patch.yml.',
+      created: 'Профиль создан. Он начнёт обслуживать запросы, как только появится его чат.',
+      saved: 'Профиль сохранён.',
+      removed: 'Профиль удалён. Его чат архивирован.',
+      rotated: 'Выпущен новый токен. Старый перестаёт работать сразу.',
+      serving: 'Обслуживает',
+      notServing: 'Не обслуживает',
+      notPublishedHint: 'Доступно только на этой машине. Укажите publicUrl в конфигурации плагина, чтобы опубликовать адрес для удалённого агента.',
+      tokenWarning: 'Любой, у кого есть этот токен, может использовать инструменты этого профиля на этой машине.',
+      rotate: 'Новый токен',
+      composerReason: 'Управляется удалённым агентом — ввод никуда не доходит.',
+    }
+
+    /**
+     * Every dictionary the client registers. `en` and `zh` are the two baselines
+     * the locale service requires; the rest are the languages this Harness
+     * ships, so a user who switched the app gets this page in their language
+     * instead of a silent fallback to English.
+     */
+    const LOCALES = { en: EN, zh: ZH, de: DE, es: ES, fr: FR, ja: JA, pt: PT, ru: RU }
+
     /** Styles are rendered as part of the tree, so unmounting takes them with it. */
     const CSS = `
 /* Page frame taken from the General page: 28px between groups, an 18px title, 13px group
@@ -662,6 +886,8 @@ window.__ModuleLoader__.load({
     }
 
     exports.name = 'relay-mcp-client'
+    /** The dictionaries above, exported so a test can prove they stay in step. */
+    exports.locales = LOCALES
     /**
      * The two services both jobs are built on: `sessions` drives the composer
      * block, `conversation` owns the block registry, and `slots` is what a
@@ -697,11 +923,11 @@ window.__ModuleLoader__.load({
       }
     }
 
-    /** Register both baseline dictionaries, then hand the translators to the two jobs. */
+    /** Register every dictionary this Harness ships, then hand a translator to the two jobs. */
     function installLocale(ctx) {
       const locale = service(ctx, 'locale')
       if (typeof locale?.register === 'function') {
-        ctx.effect(() => locale.register(NAMESPACE, { en: EN, zh: ZH }), 'relay-mcp: locale')
+        ctx.effect(() => locale.register(NAMESPACE, LOCALES), 'relay-mcp: locale')
       }
       return { locale, t: makeTranslator(locale) }
     }

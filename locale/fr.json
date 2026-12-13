@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Relay MCP",
+    "description": "Expose les outils de ce profil à un agent MCP distant. L’agent planifie et appelle les outils ; c’est Harness qui les exécute, donc le bac à sable, les approbations et l’espace de travail s’appliquent toujours. Accessible en loopback, ou publié via le pont inverse fourni."
+  }
+}

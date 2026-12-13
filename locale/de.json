@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Relay MCP",
+    "description": "Gibt die Werkzeuge dieses Profils an einen entfernten MCP-Agenten frei. Der Agent plant und ruft Werkzeuge auf; ausgeführt werden sie vom Harness, sodass Sandbox, Freigaben und Arbeitsbereich weiterhin gelten. Erreichbar über Loopback oder veröffentlicht über die mitgelieferte Reverse-Bridge."
+  }
+}

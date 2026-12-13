@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Relay MCP",
+    "description": "Expone las herramientas de este perfil a un agente MCP remoto. El agente planifica y llama herramientas; las ejecuta Harness, así que la caja de arena, las aprobaciones y el espacio de trabajo siguen aplicándose. Accesible por loopback o publicado mediante el puente inverso incluido."
+  }
+}

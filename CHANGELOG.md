@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **Every language the Harness ships, not just English and Chinese.** The settings page, the composer
+  placeholder and the plugin's own title and description now exist in 日本語, Español, Français, Deutsch,
+  Русский and Português as well — the eight ids `@deepseek-ai/dsh-client-locale` registers. A test
+  loads the browser bundle, keeps every dictionary key-for-key with English, and rejects empty strings
+  and the zero-width characters the Harness's own i18n check forbids.
+
 ## 1.0.2
 
 - **The plugin runs the reverse bridge itself.** Publishing a `publicUrl` used to need a scheduled task

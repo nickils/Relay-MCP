@@ -25,7 +25,7 @@ turn, message or prompt is ever generated on this side.
 | **A bearer per profile** | One listener, one path, one token per profile. A token that opens `work` cannot open `home`, and rotating one leaves the others alone. |
 | **Sandboxed by default** | `workspace-write` unless you say otherwise, and the endpoint's `initialize` tells the remote agent exactly that — including how to ask you for a one-shot escalation. |
 | **A public address, without a tunnel** | Ship the included Cloudflare Worker and hand out `<publicUrl>/<installId>/relay/` — one address for the whole installation, with the bearer choosing the profile. The plugin runs the outbound bridge itself, in the background with no console window and no scheduled task, and restarts it if it dies. The connection is outbound, so no port forwarding and no hostname that changes after a reboot. |
-| **Speaks your language** | The settings page, the inert composer's placeholder and the plugin's own entry follow the Harness language setting — English and 简体中文 are built in, and any other locale falls back to English. Nothing to configure. |
+| **Speaks your language** | The settings page, the inert composer's placeholder and the plugin's own entry follow the Harness language setting. Every language the Harness ships is translated — English, 简体中文, 日本語, Español, Français, Deutsch, Русский, Português — and anything else falls back to English. Nothing to configure. |
 | **Nothing to build** | Plain ES modules. No bundler, no dependencies, no build step — and 93 tests. |
 
 ## Install

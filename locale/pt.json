@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Relay MCP",
+    "description": "Expõe as ferramentas deste perfil para um agente MCP remoto. O agente planeja e chama ferramentas; quem as executa é o Harness, então o sandbox, as aprovações e o workspace continuam valendo. Acessível por loopback ou publicado pelo bridge reverso incluído."
+  }
+}
