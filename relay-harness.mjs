@@ -47,28 +47,40 @@ export function profileInstructions(profile = {}) {
   const where = typeof cwd === 'string' && cwd !== '' ? cwd : 'the session workspace'
   const name = typeof title === 'string' && title !== '' ? title : 'this profile'
   const sandbox = access === 'read-only'
-    ? `read-only — every write and every process launch is refused, and only ${where} can be read`
+    ? `read-only — every write and every process launch is refused, and ${where} is where this profile works`
     : access === 'danger-full-access'
       ? 'unrestricted — no sandbox is in force, so nothing is refused on those grounds'
-      : `workspace-write — inside ${where} is free; writes elsewhere, process launches and anything `
-        + 'the sandbox cannot confine are refused'
+      : access === 'workspace-write'
+        ? `workspace-write — inside ${where} is free; writes elsewhere, process launches and anything `
+          + 'the sandbox cannot confine are refused'
+        // A profile that names no preset runs under whatever the composition
+        // composes, and this endpoint cannot read that before the Agent exists.
+        // Guessing `workspace-write` would tell a `danger-full-access` profile
+        // that its writes are refused.
+        : 'not stated — this profile names no access preset, so the mode is whatever this Harness composes, '
+          + 'and it is worth asking the human rather than assuming'
   return [
     'DeepSeek Harness tools, relayed. Call tools/list, then tools/call with a name it returned.',
-    'Every call runs through Harness execution, so approvals, workspace scope and logging apply.',
+    'Every call runs through Harness execution; for the Harness’s own tools that means approvals,',
+    'workspace scope and logging apply, and the paragraph at the end says where that stops.',
     '',
     `Sandbox on "${name}" (${where}): ${sandbox}.`,
+    'Reads are not confined at all: listing or reading a file anywhere on this machine is allowed',
+    'in every mode, so choose what you open with that in mind.',
     'The refusal is often silent rather than explanatory. A process launch is the clear case: the',
     'shell reports success, "Launch requested", exit code 0 — and nothing starts. That is the',
-    'sandbox, not a broken tool. Do not retry the same command and do not look for a way around',
-    'it; nothing you can run from inside will start a process the sandbox refuses.',
+    'sandbox, not a broken tool. Do not look for a way around it: a process the Harness refuses to',
+    'launch does not start through another Harness tool.',
     '',
-    'To ask the human for one-shot wider access, repeat the exact same call once with',
+    'To ask the human for one-shot wider access, make the call you need with',
     '`sandbox_permissions` ("workspace-write" or "danger-full-access") and a one-sentence',
     '`justification` they will read next to the prompt. Ask before attempting a launch this mode',
     'does not allow, rather than after it fails: an opening of an application, a GUI action or a',
-    'system change is never inside the mode. The grant covers that one call only, so the retry has',
-    'to be the same command. The prompt appears in the Harness window that has this chat open, so',
-    'name that chat when you ask; with no Harness window open the request fails closed.',
+    'system change is never inside the mode. The wider mode applies to that one call and the',
+    'approval card shows the call you are making, so make it the one you described — and ask for',
+    'the access you actually need rather than a smaller grant you intend to repeat. The prompt',
+    'appears in the Harness window that has this chat open, so name that chat when you ask; with',
+    'no Harness window open the request fails closed.',
     ...(mcpTools
       ? [
         '',
@@ -156,6 +168,13 @@ export const DEFAULT_EXCLUDE = [
   // this plugin promises never to do, so a remote agent cannot ask for it.
   'create_goal',
   'update_goal',
+  // The shared team board is the same class as `schedule_*`: a row created here
+  // is work another agent may pick up and start locally, which is the one thing
+  // this plugin promises never to do.
+  'team_task_create',
+  'team_task_update',
+  'team_task_list',
+  'team_task_get',
 ]
 
 /**
@@ -166,10 +185,18 @@ export const DEFAULT_EXCLUDE = [
  * not the sandbox's. They are offered by default — a remote agent that cannot
  * reach the connectors this Harness has is only half the machine — and the
  * `initialize` instructions say plainly that the sandbox does not cover them.
- * `mcpTools: false` is the switch back to a tool set where "every call is
- * sandboxed" is literally true.
  */
 const MCP_TOOL_PREFIX = 'mcp__'
+
+/**
+ * The Harness's own readers for an MCP server's resources.
+ *
+ * They are not prefixed, so a filter on `mcp__` alone misses them — and
+ * `read_mcp_resource` returns text answered by the same other programs, outside
+ * any filesystem fence. `mcpTools: false` says "back to the tools this sandbox
+ * governs", which it can only mean if these go too.
+ */
+const MCP_RESOURCE_TOOLS = new Set(['list_mcp_resources', 'list_mcp_resource_templates', 'read_mcp_resource'])
 
 /**
  * @param {object} ctx Cordis Host context with `agents`, `agentPresets`, `tools`
@@ -203,6 +230,16 @@ export function createProfileHarness(ctx, options) {
   // profile that offered `plugin_manager`, `subagent` and `create_goal`.
   const excluded = new Set([...DEFAULT_EXCLUDE, ...(Array.isArray(exclude) ? exclude : [])])
   const log = (message) => { if (verbose) ctx.logger?.info?.(`[relay:${profileId}] ${message}`) ?? undefined }
+
+  /**
+   * Whether this profile offers one tool name at all.
+   *
+   * Two gates: the exclusion floor, and the MCP switch. `mcpTools: false` has to
+   * cover the Harness's own resource readers as well as `mcp__*` — otherwise the
+   * switch leaves one whole channel into the same other programs open.
+   */
+  const offers = (name) => !excluded.has(name)
+    && (mcpTools || !(name.startsWith(MCP_TOOL_PREFIX) || MCP_RESOURCE_TOOLS.has(name)))
 
   /** @type {Promise<import('@deepseek-ai/dsh-agent').Agent> | undefined} */
   let pending
@@ -455,10 +492,7 @@ export function createProfileHarness(ctx, options) {
     const agent = await resolveAgent()
     const definitions = ctx.tools.getAll(agent) ?? []
     return definitions
-      .filter((definition) => !excluded.has(definition.name))
-      // Another program's tools are another program's sandbox: offered by
-      // default, taken back out with `mcpTools: false`.
-      .filter((definition) => mcpTools || !definition.name.startsWith(MCP_TOOL_PREFIX))
+      .filter((definition) => offers(definition.name))
       .map((definition) => {
         const parameters = definition.parameters ?? { type: 'object', properties: {} }
         const escalates = parameters?.properties?.sandbox_permissions !== undefined
@@ -478,9 +512,7 @@ export function createProfileHarness(ctx, options) {
     // The listing is not the only gate: a caller that guesses a hidden name must
     // be refused here too, not merely have it missing from `tools/list`.
     if (typeof name !== 'string' || name === '') throw new Error('a relayed call needs a tool name')
-    if (excluded.has(name) || (!mcpTools && name.startsWith(MCP_TOOL_PREFIX))) {
-      throw new Error(`tool ${JSON.stringify(name)} is not offered to this Relay profile`)
-    }
+    if (!offers(name)) throw new Error(`tool ${JSON.stringify(name)} is not offered to this Relay profile`)
     const agent = await resolveAgent()
     return agent.runMaintenance(async (maintenanceSignal) => {
       const operation = signal === undefined ? maintenanceSignal : AbortSignal.any([signal, maintenanceSignal])
@@ -515,6 +547,24 @@ export function createProfileHarness(ctx, options) {
         if (coordinates !== undefined) scheduleIdleClose()
       }
     })
+  }
+
+  /**
+   * How many tools are offered, without resolving the Agent to find out.
+   *
+   * `/health` is answered without a bearer, so asking it must never start work:
+   * a profile whose Session cannot start used to retry resolution five times per
+   * health request, and anyone on loopback could ask in a loop.
+   *
+   * @returns {number | null} the count, or null while the profile is not live
+   */
+  function toolCount() {
+    if (live === undefined) return null
+    try {
+      return (ctx.tools.getAll(live) ?? []).filter((definition) => offers(definition.name)).length
+    } catch {
+      return null
+    }
   }
 
   /**
@@ -693,7 +743,10 @@ export function createProfileHarness(ctx, options) {
     resolveAgent,
     attach: attachChat,
     listTools,
+    toolCount,
     callTool,
+    /** The access level actually in force, once the profile's Agent is live. */
+    currentAccess,
     /** Close an open burst; the Host plugin calls this on unload. */
     close: () => { finishBurst() },
     /** Small, safe snapshot for the endpoint's health route. */

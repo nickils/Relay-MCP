@@ -17,14 +17,22 @@
  * verifies the bearer itself. So the one credential that matters lives in the
  * plugin, and rotating it needs no Worker change.
  *
- * Secrets:  BRIDGE_TOKEN   Required. What bridge.mjs sends when it dials in, and
- *                          the only check this Worker makes. Without it anyone
- *                          could open the bridge socket, receive every relayed
- *                          request, and read the client's bearer out of it.
+ * Registration: POST /register mints a fresh installation id and its own bridge
+ * token, stored as a hash in one shared registry object. A machine that
+ * has never run the plugin can therefore enroll itself: the plugin ships this
+ * Worker's address, asks for a credential once, and dials in. A shared BRIDGE_TOKEN
+ * would have to be published with the plugin, and anyone holding it could open a
+ * socket under someone else's installation id and read their traffic.
+ *
+ * Secrets:  BRIDGE_TOKEN   Optional now. Still accepted for installations created
+ *                          before per-install tokens existed; an installation that
+ *                          registered has its own token and never needs it.
  *           PUBLIC_BEARER  Optional. When set, the Worker also rejects clients
  *                          that do not present it — defence in depth. Leave it
  *                          unset to let the plugin be the only verifier.
  * Vars:     MCP_PATH (/mcp), MAX_BODY_BYTES (default 8 MiB).
+ *           ALLOW_LEGACY_BRIDGE_TOKEN ("false" once no pre-registration
+ *                          installation is left; those use BRIDGE_TOKEN).
  */
 
 import { createRelay } from './relay-core.js'
@@ -55,6 +63,18 @@ function bearerOf(header) {
   return match === null ? undefined : match[1].trim()
 }
 
+/** A random, URL-safe identifier or secret from the platform's CSPRNG. */
+function randomToken(bytes = 32) {
+  const buffer = crypto.getRandomValues(new Uint8Array(bytes))
+  return btoa(String.fromCharCode(...buffer)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+}
+
+/** SHA-256 as lowercase hex: what is stored, never the token itself. */
+async function sha256Hex(text) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('')
+}
+
 function json(status, body, headers = {}) {
   return new Response(JSON.stringify(body), {
     status,
@@ -62,17 +82,102 @@ function json(status, body, headers = {}) {
   })
 }
 
+/** The one object that holds registrations for installations that never connect. */
+const REGISTRY_NAME = 'install-hashes'
+
+/**
+ * How many registrations the whole relay accepts per minute.
+ *
+ * The per-address limiter bounds one client; this bounds the endpoint for a
+ * flood that arrives from many addresses at once. It lives in the registry
+ * object's memory, so a hibernation forgets it — which is the right trade for an
+ * abuse control that must never refuse an honest machine that happens to arrive
+ * during a burst.
+ */
+const MAX_REGISTRATIONS_PER_MINUTE = 300
+
+/**
+ * Hashes of installations that registered but have never opened a bridge.
+ *
+ * Keeping them here rather than in a Durable Object per installation is what
+ * makes registration bounded: `/register` used to instantiate one object per
+ * request, so an open endpoint could create objects without limit, one key at a
+ * time. An entry is read once, when that installation first connects.
+ */
+export class InstallRegistry {
+  constructor(ctx, env) {
+    this.ctx = ctx
+    this.env = env
+  }
+
+  async fetch(request) {
+    const url = new URL(request.url)
+    if (url.pathname === '/register') {
+      const now = Date.now()
+      if (now - (this.windowStart ?? 0) >= 60_000) {
+        this.windowStart = now
+        this.registrations = 0
+      }
+      this.registrations = (this.registrations ?? 0) + 1
+      if (this.registrations > MAX_REGISTRATIONS_PER_MINUTE) {
+        return json(429, { error: 'this relay is registering too many installations right now; try again in a minute' })
+      }
+      const { installId, hash } = await request.json()
+      if (typeof installId !== 'string' || typeof hash !== 'string' || hash === '') {
+        return json(400, { error: 'register needs an installId and a hash' })
+      }
+      await this.ctx.storage.put(`hash:${installId}`, hash)
+      return json(200, { ok: true })
+    }
+    if (url.pathname === '/hash') {
+      const installId = url.searchParams.get('id') ?? ''
+      const hash = installId === '' ? undefined : await this.ctx.storage.get(`hash:${installId}`)
+      return json(200, { hash: typeof hash === 'string' && hash !== '' ? hash : null })
+    }
+    return json(404, { error: 'not found' })
+  }
+}
+
 /** Headers worth relaying in each direction; hop-by-hop ones are rebuilt locally. */
 const SKIP_REQUEST = new Set([
   'host', 'connection', 'upgrade', 'keep-alive', 'transfer-encoding', 'content-length',
   'cf-connecting-ip', 'cf-ipcountry', 'cf-ray', 'cf-visitor', 'x-forwarded-proto', 'accept-encoding',
 ])
-const SKIP_RESPONSE = new Set(['connection', 'keep-alive', 'transfer-encoding', 'content-encoding'])
+const SKIP_RESPONSE = new Set(['connection', 'keep-alive', 'transfer-encoding', 'content-encoding', 'content-length'])
+
+/**
+ * The client's answer, from the bridge's frame.
+ *
+ * A header the platform refuses to carry (a bare CR in a value), a status
+ * outside the range a `Response` accepts, or a body on a `204` all used to
+ * surface as a `500` carrying the runtime's own message. A bridge that is buggy
+ * or compromised should cost one answer, not an internal error — and the
+ * `content-length` it reports is not authoritative either, since the body is
+ * re-served from here.
+ */
+export function relayResponse(answer) {
+  const headers = new Headers()
+  for (const [name, value] of Object.entries(answer?.headers ?? {})) {
+    if (SKIP_RESPONSE.has(name)) continue
+    try {
+      headers.set(name, value)
+    } catch {
+      // One header that cannot be carried is dropped; the answer still goes.
+    }
+  }
+  const wanted = Number(answer?.status)
+  const status = Number.isInteger(wanted) && wanted >= 200 && wanted <= 599 ? wanted : 502
+  const body = status === 204 || status === 304 ? null : (answer?.body ?? '')
+  return new Response(body, { status, headers })
+}
 
 export class BridgeHub {
   constructor(ctx, env) {
     this.ctx = ctx
     this.env = env
+    // Named ids carry their name, which is the installation this object serves:
+    // it is what the shared registry is keyed by.
+    this.installId = typeof ctx.id?.name === 'string' ? ctx.id.name : ''
     this.relay = createRelay({ timeoutMs: Number(env.RELAY_TIMEOUT_MS ?? 900000) })
     // After a hibernation wake the constructor runs again with fresh in-memory
     // state, while the platform still holds the socket. Re-attach every socket
@@ -92,6 +197,7 @@ export class BridgeHub {
   async fetch(request) {
     const url = new URL(request.url)
     const { rest } = splitPath(url.pathname)
+    if (rest === '/register') return this.register()
     if (rest === '/bridge') return this.accept(request)
 
     if (!isRelayPath(rest)) {
@@ -103,6 +209,24 @@ export class BridgeHub {
         headers: { allow: 'POST', 'content-type': 'text/plain; charset=utf-8' },
       })
     }
+    // Cloudflare's rate-limit binding counts per isolate, so a burst can pass it
+    // spread across several — measured: 330 requests in a few seconds went
+    // through a 300/min binding untouched. This object sees every relayed request
+    // for its installation, so the ceiling that is actually enforced is here.
+    // Best effort across hibernation, which is the right trade for a limit that
+    // must never refuse an honest machine.
+    const perMinute = Number(this.env.MAX_REQUESTS_PER_MINUTE ?? 300)
+    if (Number.isFinite(perMinute) && perMinute > 0) {
+      const now = Date.now()
+      if (now - (this.windowStart ?? 0) >= 60_000) {
+        this.windowStart = now
+        this.windowCount = 0
+      }
+      this.windowCount = (this.windowCount ?? 0) + 1
+      if (this.windowCount > perMinute) {
+        return json(429, { error: 'this installation is receiving too many requests; retry shortly' }, { 'retry-after': '10' })
+      }
+    }
     // The plugin authorizes a call with the client's own bearer, so a request
     // that carries none can never be authorized. Refusing it here means the
     // front door itself never relays an anonymous call — the fix for the hole
@@ -111,12 +235,30 @@ export class BridgeHub {
     if (authorization === '') return json(401, { error: 'unauthorized' })
     if (!this.relay.connected) return json(503, { error: 'the local bridge is not connected' })
 
+    // Every waited-on call is a pending promise and a timer inside this object,
+    // and one caller can open as many as it likes. A cap turns that into a
+    // refusal it can retry instead of memory the object has to hold.
+    const maxPending = Number(this.env.MAX_PENDING ?? 32)
+    if (Number.isFinite(maxPending) && this.relay.depth >= maxPending) {
+      return json(429, { error: 'the local bridge already has too many calls in flight' }, { 'retry-after': '5' })
+    }
+
     const max = Number(this.env.MAX_BODY_BYTES ?? 8 * 1024 * 1024)
     const declared = Number(request.headers.get('content-length') ?? 0)
     if (declared > max) return json(413, { error: 'request body too large' })
 
     const body = await request.text()
     if (body.length > max) return json(413, { error: 'request body too large' })
+    // The cap above counts UTF-16 code units, but JSON.stringify expands a
+    // control character to six (`\u0000`): a body of NULs at the byte cap
+    // became a ~50 MB frame, past the platform's per-message ceiling, and the
+    // call then hung until the relay timeout. A JSON-RPC body never contains a
+    // raw control character — they must be escaped inside a string — so refuse
+    // one instead of expanding it. Tab, CR and LF stay: they are legal JSON
+    // whitespace and expand to nothing.
+    if (/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/.test(body)) {
+      return json(400, { error: 'request body contains raw control characters' })
+    }
 
     const headers = {}
     for (const [name, value] of request.headers) {
@@ -132,14 +274,14 @@ export class BridgeHub {
       // profile's tools.
       answer = await this.relay.request({ method: 'POST', path: rest, headers, body })
     } catch (error) {
-      return json(504, { error: error instanceof Error ? error.message : String(error) })
+      // Never echo the runtime's message to a public caller: it names internals
+      // and, for a frame the socket refused, the only thing a client can do is
+      // retry anyway. The detail goes to the deployment's log.
+      console.error(`relay failed: ${error instanceof Error ? error.message : String(error)}`)
+      return json(504, { error: 'the local bridge did not answer' })
     }
 
-    const out = new Headers()
-    for (const [name, value] of Object.entries(answer.headers ?? {})) {
-      if (!SKIP_RESPONSE.has(name)) out.set(name, value)
-    }
-    return new Response(answer.body ?? '', { status: answer.status ?? 502, headers: out })
+    return relayResponse(answer)
   }
 
   /**
@@ -151,7 +293,74 @@ export class BridgeHub {
    * ~10,800 GB-s/day against a 13,000 GB-s free allowance. `acceptWebSocket()`
    * bills only while an event is being handled.
    */
-  accept(request) {
+  /**
+   * Mint this installation's bridge token.
+   *
+   * Only the hash is kept, so a dump of the Durable Object cannot be replayed as
+   * a credential. The id is chosen by the Worker, so two machines can never
+   * register over each other — there is nothing to collide on.
+   */
+  async register() {
+    const bridgeToken = randomToken()
+    await this.ctx.storage.put('bridgeTokenHash', await sha256Hex(bridgeToken))
+    await this.ctx.storage.put('registeredAt', new Date().toISOString())
+    return json(200, { bridgeToken })
+  }
+
+  /**
+   * Is this socket allowed in?
+   *
+   * An installation that registered has a hash and is checked against it, which
+   * is the whole point of per-install tokens: knowing an installation id no
+   * longer lets you take its socket over. An installation that never registered
+   * falls back to the deployment's shared secret, so existing installs keep
+   * working.
+   */
+  async authorized(token) {
+    const hash = await this.ctx.storage.get('bridgeTokenHash')
+    if (typeof hash === 'string' && hash !== '') {
+      const presented = await sha256Hex(String(token ?? ''))
+      return equalsSecret(presented, hash)
+    }
+    // An installation registered through the shared registry keeps its hash
+    // there until it first connects, so a registration does not leave an object
+    // behind that may never be used.
+    const registered = await this.registryHash()
+    if (registered !== null) {
+      const presented = await sha256Hex(String(token ?? ''))
+      return equalsSecret(presented, registered)
+    }
+    // Installations that predate per-install tokens share the deployment secret.
+    // It stays accepted for them, and `ALLOW_LEGACY_BRIDGE_TOKEN=false` retires
+    // it once none are left — an open registration endpoint next to a global
+    // secret is the widest thing in this design.
+    if (this.env.ALLOW_LEGACY_BRIDGE_TOKEN === 'false') return false
+    return equalsSecret(token, this.env.BRIDGE_TOKEN)
+  }
+
+  /** This installation's registration hash from the shared registry, or null. */
+  async registryHash() {
+    const registry = this.env.REGISTRY
+    if (registry === undefined || typeof registry.idFromName !== 'function' || this.installId === '') return null
+    try {
+      const response = await registry.get(registry.idFromName(REGISTRY_NAME))
+        .fetch(new Request(`https://registry.internal/hash?id=${encodeURIComponent(this.installId)}`))
+      if (!response.ok) return null
+      const { hash } = await response.json()
+      return typeof hash === 'string' && hash !== '' ? hash : null
+    } catch (error) {
+      // A registry that cannot be reached must not lock a working bridge out;
+      // it falls back to the local hash and then to the legacy secret.
+      console.error(`registry lookup failed: ${error instanceof Error ? error.message : String(error)}`)
+      return null
+    }
+  }
+
+  async accept(request) {
+    const token = bearerOf(request.headers.get('authorization')) ?? new URL(request.url).searchParams.get('token')
+    if (!(await this.authorized(token))) {
+      return json(401, { error: 'missing or invalid bridge token' }, { 'www-authenticate': 'Bearer realm="dsh-bridge"' })
+    }
     if ((request.headers.get('upgrade') ?? '').toLowerCase() !== 'websocket') {
       return new Response('expected a WebSocket upgrade', { status: 426 })
     }
@@ -204,7 +413,9 @@ export default {
     try {
       return await route(request, env)
     } catch (error) {
-      return json(500, { error: `worker failed: ${error instanceof Error ? error.message : String(error)}` })
+      // The runtime's own message names internals; it belongs in the log.
+      console.error(`worker failed: ${error instanceof Error ? error.message : String(error)}`)
+      return json(500, { error: 'the relay failed to handle this request' })
     }
   },
 }
@@ -221,8 +432,57 @@ async function route(request, env) {
       return json(200, {
         hasHub: typeof env.HUB?.idFromName === 'function',
         bridgeTokenBound: typeof env.BRIDGE_TOKEN === 'string' && env.BRIDGE_TOKEN.length > 0,
+        // Still accepted unless switched off: an installation from before
+        // per-install tokens has no other credential.
+        legacyTokenAccepted: typeof env.BRIDGE_TOKEN === 'string' && env.BRIDGE_TOKEN.length > 0
+          && env.ALLOW_LEGACY_BRIDGE_TOKEN !== 'false',
+        enrollment: env.REGISTRATION_ENABLED !== 'false',
         bindings: Object.keys(env).sort(),
       })
+    }
+
+    // A machine that has never run the plugin asks for its own credential here.
+    // The id is minted by the Worker, so nothing to collide with, and the token
+    // is shown once and stored only as a hash: a dump of the Durable Object
+    // cannot be replayed as a credential.
+    if (url.pathname === '/register') {
+      if (request.method !== 'POST') return json(405, { error: 'POST only' }, { allow: 'POST' })
+      if (env.REGISTRATION_ENABLED === 'false') {
+        return json(403, { error: 'this relay does not accept registrations' })
+      }
+      // A page that posts here makes its visitors create installations from their
+      // own addresses — the rate limit keys on the IP, and the objects are the
+      // relay's. The plugin's own fetch sends no `Origin`, so one means a browser,
+      // and a browser has no business enrolling somebody's machine.
+      const origin = request.headers.get('origin')
+      if (origin !== null && origin !== url.origin) {
+        return json(403, { error: 'this relay is enrolled by the plugin, not by a web page' })
+      }
+      const limiter = env.REGISTRATION_LIMITER
+      if (limiter !== undefined && typeof limiter.limit === 'function') {
+        const { success } = await limiter.limit({ key: request.headers.get('cf-connecting-ip') ?? 'unknown' })
+        if (!success) return json(429, { error: 'too many registrations from this address; try again in a minute' })
+      }
+      const installId = randomToken(12)
+      const registry = env.REGISTRY
+      if (registry !== undefined && typeof registry.idFromName === 'function') {
+        // The hash goes into one shared object, so a registration costs a key
+        // instead of a Durable Object that may never be used.
+        const bridgeToken = randomToken()
+        const stored = await registry.get(registry.idFromName(REGISTRY_NAME)).fetch(new Request('https://registry.internal/register', {
+          method: 'POST',
+          body: JSON.stringify({ installId, hash: await sha256Hex(bridgeToken) }),
+        }))
+        if (!stored.ok) return json(502, { error: `registration failed (${stored.status})` })
+        return json(200, { installId, bridgeToken, worker: url.origin })
+      }
+      // No registry binding (an older deployment): the credential has to live in
+      // the installation's own object, which means creating it here.
+      const hub = env.HUB.get(env.HUB.idFromName(installId))
+      const created = await hub.fetch(new Request('https://hub.internal/register', { method: 'POST' }))
+      if (!created.ok) return json(502, { error: `registration failed (${created.status})` })
+      const { bridgeToken: minted } = await created.json()
+      return json(200, { installId, bridgeToken: minted, worker: url.origin })
     }
 
     // Every path after this point belongs to one installation. The id is the
@@ -235,9 +495,8 @@ async function route(request, env) {
     const hub = env.HUB.get(env.HUB.idFromName(installId))
 
     if (rest === '/bridge') {
-      if (!equalsSecret(bearerOf(request.headers.get('authorization')) ?? url.searchParams.get('token'), env.BRIDGE_TOKEN)) {
-        return json(401, { error: 'missing or invalid bridge token' }, { 'www-authenticate': 'Bearer realm="dsh-bridge"' })
-      }
+      // The installation's own object decides: its registered hash when it has
+      // one, the deployment secret when it predates per-install tokens.
       return hub.fetch(request)
     }
     if (!isRelayPath(rest)) {
@@ -249,6 +508,16 @@ async function route(request, env) {
     if (typeof env.PUBLIC_BEARER === 'string' && env.PUBLIC_BEARER !== ''
       && !equalsSecret(bearerOf(request.headers.get('authorization')), env.PUBLIC_BEARER)) {
       return json(401, { error: 'missing or invalid bearer token' }, { 'www-authenticate': 'Bearer realm="dsh"' })
+    }
+    // Bounds one installation's traffic. Keyed by installation rather than by
+    // address, because a remote agent's egress address is shared with everyone
+    // else using the same client.
+    const relayLimiter = env.RELAY_LIMITER
+    if (relayLimiter !== undefined && typeof relayLimiter.limit === 'function') {
+      const { success } = await relayLimiter.limit({ key: installId })
+      if (!success) {
+        return json(429, { error: 'this installation is receiving too many requests; retry shortly' }, { 'retry-after': '10' })
+      }
     }
     return hub.fetch(request)
 }

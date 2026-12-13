@@ -68,7 +68,7 @@ naming, the grouping, or the settings page.
 |---|---|
 | `slots.inject('settings.section', …)` + `slots.register` | Settings → Relay MCP |
 | `ctx.conversation.blocks.set(sessionId, …)` | make a Relay chat's composer inert (the approval card still takes its place) |
-| `ctx.get('locale')` | page copy in the app's active language (`bind` reads it per call, and the page re-renders off `getSnapshot`/`subscribe`); `en` + `zh` are registered, anything else falls back to the built-in English |
+| `ctx.get('locale')` | page copy in the app's active language (`bind` reads it per call, and the page re-renders off `getSnapshot`/`subscribe`); every language the Harness ships is translated, and anything else falls back to the built-in English |
 | `ctx.get('uiWorkspace').pickDirectory()` | the folder picker, when the Host offers one |
 
 The page's markup and styling use the app's own theme tokens (`--dsw-alias-*`, `--dsw-radius-*`) and
@@ -84,7 +84,9 @@ the General settings page's frame: 28px between groups, 18px title, 13px group h
 - **A sandbox refusal can be silent.** A process launch can start, exit with the application's own
   error code, and leave no message, so the plugin states the boundary and the escalation procedure in
   the endpoint's `initialize.instructions` and appends a sentence to every tool that declares
-  `sandbox_permissions`.
+  `sandbox_permissions`. Those instructions state what is enforced, not what would be convenient: the
+  wider mode applies to one call and the card shows that call, reads are not confined in any mode, and
+  a `read-only` profile's next widen is `danger-full-access`.
 - **The sidebar menu (Archive / Rename / Fork) is not removable** from a plugin: those are
   `ui-workspace`'s own context-menu contributions and the menu registry has no public withdrawal.
   Archiving is made to mean something instead — it removes the profile.

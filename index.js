@@ -22,8 +22,9 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { createProfileHarness, profileInstructions, sessionIdFor } from './relay-harness.mjs'
 import { createRelayServer } from './relay-server.mjs'
-import { startBridge } from './relay-bridge.mjs'
-import { validateConfig } from './relay-config.mjs'
+import { readBridgeConfig, startBridge } from './relay-bridge.mjs'
+import { enroll } from './relay-enroll.mjs'
+import { effectiveMcpTools, hostForUrl, validateConfig } from './relay-config.mjs'
 import { installSettings } from './relay-settings.mjs'
 
 export const name = 'relay-mcp'
@@ -102,6 +103,18 @@ export function apply(ctx, config) {
 
   const endpointDir = join(dshHome(), 'mcp')
   const endpointFile = (id) => join(endpointDir, `relay-${id}.json`)
+  /** The loopback base, written so an IPv6 bind is a URL (`http://[::1]:53090`). */
+  const loopback = () => `http://${hostForUrl(settings.host)}:${settings.port}`
+
+  /**
+   * Whether a public address exists *and* this machine can serve it.
+   *
+   * A public path in an endpoint file is something a person copies and hands to
+   * an agent. Without a usable bridge credential the relay answers `503` for it,
+   * so until one exists the file says loopback-only instead — an address that
+   * cannot work is worse than none. Set once the bridge has been started.
+   */
+  let publishable = false
 
   // A public relay serves many installations from one origin, so the address a
   // profile is published under carries this install's own segment. Minted on
@@ -118,7 +131,7 @@ export function apply(ctx, config) {
 
   /** The public path of one profile, or '' when this row is not published. */
   const publicPathFor = (id) => (
-    settings.publicUrl === '' || installId === undefined
+    settings.publicUrl === '' || installId === undefined || !publishable
       ? ''
       : `${settings.publicUrl}/${installId}/relay/${id}`
   )
@@ -129,10 +142,10 @@ export function apply(ctx, config) {
    * swaps tokens when it needs a different profile.
    */
   const endpointFor = () => ({
-    ...(settings.publicUrl === '' || installId === undefined
+    ...(settings.publicUrl === '' || installId === undefined || !publishable
       ? {}
       : { publicUrl: `${settings.publicUrl}/${installId}/relay/` }),
-    localUrl: `http://${settings.host}:${settings.port}/relay/`,
+    localUrl: `${loopback()}/relay/`,
   })
 
   /**
@@ -175,23 +188,35 @@ export function apply(ctx, config) {
   }
 
   /**
-   * Write the complete profile list back through the config editor.
+   * Write one change back through the config editor.
    *
    * The editor owns the file: it keeps the user's comments and `!!js`
    * expressions, checks that the composed config really uses the new value, and
    * restores the previous document if the row fails to start. Editing an
    * ordinary field restarts this row, which is exactly what makes a new profile
    * appear: `apply` runs again and builds its Session, listener and endpoint.
+   *
+   * `change` is either a patch object — only the fields it names are written —
+   * or a function that receives the configuration the file holds **at write
+   * time**. The second form is the one a profile list has to use: a mounted
+   * settings handler only ever sees the config its row started with, so a list
+   * built from that snapshot silently undoes any write that landed in between.
    */
-  async function save(patch) {
-    const editor = ctx.get('configEditor')
-    const entry = ctx.fiber?.entry
-    if (typeof editor?.edit !== 'function' || entry === undefined) {
-      throw new Error('this Harness does not expose the config editor, so profiles cannot be saved here')
-    }
-    // A patch, not a whole config: the settings page may be changing the profile
-    // list or one global switch, and everything it did not mention must survive.
-    await editor.edit(entry, (current) => ({ ...current, ...patch }))
+  let saving = Promise.resolve()
+  async function save(change) {
+    const run = saving.then(async () => {
+      const editor = ctx.get('configEditor')
+      // Read the entry per call rather than once at mount: this row restarts
+      // itself on every write, and each mounted instance has its own fiber.
+      const entry = ctx.fiber?.entry
+      if (typeof editor?.edit !== 'function' || entry === undefined) {
+        throw new Error('this Harness does not expose the config editor, so profiles cannot be saved here')
+      }
+      return await editor.edit(entry, typeof change === 'function' ? change : (current) => ({ ...current, ...change }))
+    })
+    // One failed write must not poison the queue behind it.
+    saving = run.then(() => undefined, () => undefined)
+    return await run
   }
 
   /** Workspaces a new profile can be placed in. */
@@ -238,7 +263,7 @@ export function apply(ctx, config) {
   /** Live facts for one profile, whether or not its endpoint came up. */
   const describe = async (id) => {
     const entry = live.get(id)
-    const local = `http://${settings.host}:${settings.port}/relay/${id}`
+    const local = `${loopback()}/relay/${id}`
     const published = publicPathFor(id)
     const sessionId = entry?.sessionId ?? sessionIdFor(id)
     return {
@@ -289,7 +314,12 @@ export function apply(ctx, config) {
     // The event is dispatched inside the registry's write queue: answer at once
     // and let the write (and the row restart it causes) run afterwards.
     stderr(`profile ${profile.id}: its chat was archived, so the profile is removed`)
-    void save(settings.profiles.filter((candidate) => candidate.id !== profile.id))
+    // The list is resolved inside the write: this event is dispatched while the
+    // registry is busy, and a snapshot from here could be stale by then.
+    void save((current) => ({
+      profiles: (Array.isArray(current?.profiles) ? current.profiles : [])
+        .filter((candidate) => candidate?.id !== profile.id),
+    }))
       .catch((error) => stderr(`profile ${profile.id}: cannot remove it after its chat was archived (${messageOf(error)})`))
   })
 
@@ -333,12 +363,47 @@ let bridge = null
       // that honours POSIX modes (Windows ignores this, and the files are 0600).
       mkdirSync(endpointDir, { recursive: true, mode: 0o700 })
 
+      // A machine that has never published uses the shared relay this plugin
+      // ships for: it asks the Worker for its own installation id and bridge
+      // token once, and everything downstream — the public paths, the bridge —
+      // uses what came back. No shared secret is shipped, so knowing another
+      // installation's id cannot take its socket over.
+      try {
+        const enrolled = await enroll({
+          endpointDir,
+          publicUrl: settings.publicUrl,
+          localUrl: loopback(),
+          log: stderr,
+        })
+        if (enrolled !== null && enrolled.installId !== '') installId = enrolled.installId
+      } catch (error) {
+        stderr(`cannot enroll with the relay (${messageOf(error)}); staying on loopback`)
+      }
+
       // Every profile shares one listener: a profile's public path must not move
       // because another profile was added or removed above it in the list.
       const routes = []
+
+      /**
+       * The MCP-tools decision for one profile.
+       *
+       * A `read-only` profile does not get them unless it asks: the Harness
+       * refuses writes in that mode, and a tool another program answers is not
+       * the Harness's to refuse, so offering one would quietly break the promise
+       * the profile was chosen for.
+       */
+      const offersMcp = (profile) => {
+        const value = effectiveMcpTools(profile, settings)
+        if (value === false && profile.mcpTools === undefined && profile.access === 'read-only') {
+          stderr(`profile ${profile.id}: read-only, so tools answered by other MCP servers are not offered (set mcpTools: true to include them)`)
+        }
+        return value
+      }
+
       for (const profile of settings.profiles) {
         const path = `/relay/${profile.id}`
         const file = endpointFile(profile.id)
+        const mcpTools = offersMcp(profile)
 
         // The directory has to exist before the chat can join the Workspace that
         // owns it; whether one does is answered later, by the registry itself.
@@ -355,8 +420,9 @@ let bridge = null
           turnMode: profile.turnMode ?? true,
           // Another program's tools are not the Harness's to sandbox, but they
           // are part of what this machine can do. The installation-wide switch
-          // decides, and a profile's own key overrides it either way.
-          mcpTools: profile.mcpTools ?? settings.mcpTools,
+          // decides, a profile's own key overrides it, and a read-only profile
+          // starts without them.
+          mcpTools,
           ...(typeof profile.turnIdleMs === 'number' ? { turnIdleMs: profile.turnIdleMs } : {}),
           title: profile.title ?? profile.name ?? profile.id,
           ...(profile.access === undefined ? {} : { access: profile.access }),
@@ -379,14 +445,17 @@ let bridge = null
           readToken: () => readJson(file)?.token ?? '',
           bridge: {
             // A remote model sees this endpoint and nothing else, so the sandbox
-            // it is about to run inside is stated here rather than assumed.
-            instructions: profileInstructions({
+            // it is about to run inside is stated here rather than assumed — and
+            // stated from the preset actually in force. A profile that names none
+            // only has one once its Agent is up, so this is read per handshake.
+            instructions: () => profileInstructions({
               title: profile.title ?? profile.name,
               cwd: profile.cwd,
-              access: profile.access,
-              mcpTools: profile.mcpTools ?? settings.mcpTools,
+              access: harness.currentAccess(),
+              mcpTools,
             }),
             listTools: () => harness.listTools(),
+            toolCount: () => harness.toolCount(),
             callTool: (tool, args, signal) => harness.callTool(tool, args, signal),
             stats: () => harness.stats(),
           },
@@ -399,6 +468,9 @@ let bridge = null
         host: settings.host,
         routes,
         log: stderr,
+        // `delegated` means another process holds the bridge's guard port and
+        // this row is publishing through something it cannot vouch for.
+        transport: () => bridge?.state() ?? { phase: 'not configured' },
       })
       try {
         await relay.listen()
@@ -418,9 +490,18 @@ let bridge = null
         bridge = startBridge({ endpointDir, log: stderr })
       }
 
+      // An address is only published once this machine can actually serve it:
+      // enrollment may have failed, and a public path whose bridge credential is
+      // missing answers 503 at the relay. What a person copies has to work.
+      publishable = settings.publicUrl !== '' && installId !== undefined
+        && readBridgeConfig(join(endpointDir, 'bridge.json')) !== null
+      if (settings.publicUrl !== '' && !publishable) {
+        stderr(`no usable bridge credential for ${settings.publicUrl}; serving loopback only until one exists`)
+      }
+
       for (const { profile, harness, file, saved, entry } of serving) {
         const path = `/relay/${profile.id}`
-        const local = `http://${settings.host}:${settings.port}${path}`
+        const local = `${loopback()}${path}`
         entry.running = true
         writePrivateJson(file, {
           profileId: profile.id,

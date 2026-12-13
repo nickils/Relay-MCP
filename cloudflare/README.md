@@ -25,6 +25,12 @@ enough.
   that carries no credential stops at the front door. The bridge forwards exactly the headers it is given
   — it must never add one, because "no credential" becoming "this profile's credential" is the difference
   between a locked door and a doorman who lets everyone in.
+- The bridge calls a **path on this endpoint, not an address the relay names**. A frame's `path` may be
+  one `/…` path on the configured `localUrl` and nothing else: an absolute URL, a `//host/…` path or
+  anything resolving to another origin is refused before a request is made. Without that the relay —
+  which is a third party, the shared one included — could use your machine as an HTTP proxy for its
+  loopback services and LAN, since the client's headers are forwarded and the answer comes back over the
+  socket.
 - `BRIDGE_TOKEN` is the only thing the Worker checks before it will hold a socket. Without it, anyone
   could open the bridge socket, receive every relayed request, and read the client's bearer out of it.
   Treat it as the password of the tunnel.
@@ -44,14 +50,49 @@ npx wrangler deploy
 npx wrangler secret put BRIDGE_TOKEN       # a long random string, e.g. openssl rand -base64 32
 ```
 
-`wrangler.toml.example` declares the one binding the code needs: the `HUB` Durable Object
-(`BridgeHub`, SQLite-backed) that owns the socket and correlates each request with its answer.
+`wrangler.toml.example` declares the two bindings the code needs: the `HUB` Durable Object (`BridgeHub`,
+SQLite-backed) that owns the socket and correlates each request with its answer, and `REGISTRY`
+(`InstallRegistry`), which holds the hashes of installations that registered but have never connected.
+Both are SQLite-backed classes, so a deployment needs the `v1` and `v2` migrations in that file.
 
 ## Run the bridge
 
 You don't have to run it. Once `publicUrl` is set in the plugin config, the plugin starts the bridge
 itself as a child of the Harness: no console window, restarted when it dies, stopped with the plugin.
 Build `bridge.json` exactly as below and leave it running to nobody.
+
+### Or let the relay enroll this machine
+
+This Worker also mints credentials itself. `POST /register` creates an installation id and a bridge
+token, stores the token's **hash** as one key in the shared registry object, and answers with both once.
+The plugin does this on first start — that is why installing it on a fresh machine needs no setup — and
+it is what makes a shared relay safe to hand out: a token is per installation, so knowing someone
+else's installation id no longer lets you take their socket over. Registrations are rate-limited
+(`REGISTRATION_LIMITER`, 20 per minute per address); set `REGISTRATION_ENABLED=false` on the Worker to
+close the door and go back to a single shared `BRIDGE_TOKEN`.
+
+Two details matter for what an open endpoint can be talked into:
+
+- **A browser cannot enroll.** A cross-site `POST` carries an `Origin`, and the plugin's `fetch` does
+  not, so a registration that arrives with one is refused. Otherwise any page could make its visitors
+  create installations from their own addresses, which is somebody else's capacity spent on them.
+- **A registration costs a storage key, not an object.** Before the registry, `/register` instantiated a
+  Durable Object per request; now the per-installation object is created by the first bridge that
+  connects, and installations that never connect leave nothing behind but one string.
+
+The deployment-wide `BRIDGE_TOKEN` is still accepted for installations from before per-install tokens.
+Set `ALLOW_LEGACY_BRIDGE_TOKEN=false` once none are left — a global secret next to an open `/register` is
+the widest thing in this design. `GET /health` reports `legacyTokenAccepted`, so the deployment says out
+loud whether it still honours that secret.
+
+Everything is bounded, in the object that can actually see the traffic:
+
+- **Registrations**: 20 per address per minute at the edge, and a 300-per-minute ceiling across the whole
+  relay inside the registry object — a per-address limiter cannot bound a flood from many addresses.
+- **Relayed requests**: 300 a minute for one installation, counted in its own object. Cloudflare's
+  rate-limit binding is per isolate, and a burst is spread across isolates — measured, a 330-request
+  burst passed a 300/min binding untouched — so the binding is an edge filter, not the ceiling.
+- **Calls waiting on the bridge**: `MAX_PENDING` (32). Each is a promise and a timer in the object.
 
 Running it by hand still works, for debugging:
 
@@ -91,8 +132,10 @@ agent, with the profile's own bearer as its `Authorization: Bearer` header.
 ## Limits worth knowing
 
 - **One operator per Worker.** The design assumes you deploy it for yourself (or your team) and keep
-  `BRIDGE_TOKEN` secret. It is not a multi-tenant service: there is no signup, no per-user isolation
-  beyond the install id, and no abuse control.
+  the bridge credential secret. It is not a multi-tenant service: there is no signup and no isolation
+  beyond the install id. Abuse control is deliberately small — 20 registrations per address per minute,
+  no browser origins, and a registration that costs a key instead of an object — because a shared relay
+  is meant to be open to anyone running the plugin.
 - **The Worker sees traffic in the clear** — it terminates TLS and forwards the request. Your bearer and
   tool payloads pass through it.
 - **One socket.** All profiles of an installation share the bridge connection; a profile's own path is

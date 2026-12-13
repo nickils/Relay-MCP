@@ -295,6 +295,79 @@ describe('relay-server', () => {
     }
   })
 
+  it('repeats what the public transport is doing in health', async () => {
+    // The bridge is a separate process, so the endpoint cannot see whether the
+    // public address works; `delegated` is the case worth knowing about, because
+    // then something else holds the port and this row is publishing through it.
+    const server = createRelayServer({
+      port: PORT + 5,
+      path: PATH,
+      readToken: () => TOKEN,
+      bridge,
+      transport: () => ({ phase: 'delegated', attempts: 2 }),
+    })
+    await server.listen()
+    try {
+      const health = await (await fetch(`http://127.0.0.1:${PORT + 5}/health`)).json()
+      assert.deepEqual(health.transport, { phase: 'delegated', attempts: 2 })
+    } finally {
+      await server.close()
+    }
+  })
+
+  it('never starts a profile just to count its tools', async () => {
+    // `/health` needs no bearer. Counting tools through `listTools()` resolved
+    // the profile's Agent — five 300 ms retries when its Session could not start
+    // — so anything on loopback could ask in a loop and make the host work.
+    let resolved = 0
+    const server = createRelayServer({
+      port: PORT + 7,
+      path: PATH,
+      readToken: () => TOKEN,
+      bridge: {
+        ...bridge,
+        async listTools() { resolved += 1; return [] },
+        toolCount: () => 3,
+      },
+    })
+    await server.listen()
+    try {
+      const health = await (await fetch(`http://127.0.0.1:${PORT + 7}/health`)).json()
+      assert.equal(health.profiles[0].tools, 3)
+      assert.equal(resolved, 0, 'the count comes from what is already live')
+    } finally {
+      await server.close()
+    }
+  })
+
+  it('asks the bridge for instructions on every handshake', async () => {
+    // The access level in force is only known once the profile's Agent is up,
+    // which can happen after the row started — so the string cannot be frozen
+    // when the route is built.
+    let reads = 0
+    const server = createRelayServer({
+      port: PORT + 6,
+      path: '/relay/work',
+      readToken: () => TOKEN,
+      bridge: { ...bridge, instructions: () => `Sandbox on "work" (read ${(reads += 1)}).` },
+    })
+    await server.listen()
+    try {
+      const initialize = async () => {
+        const response = await fetch(`http://127.0.0.1:${PORT + 6}/relay/work`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', authorization: `Bearer ${TOKEN}` },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }),
+        })
+        return (await response.json()).result.instructions
+      }
+      assert.equal(await initialize(), 'Sandbox on "work" (read 1).')
+      assert.equal(await initialize(), 'Sandbox on "work" (read 2).')
+    } finally {
+      await server.close()
+    }
+  })
+
   it('propagates a failing bridge call as a JSON-RPC error, not a crash', async () => {
     const failing = createRelayServer({
       port: PORT + 1,

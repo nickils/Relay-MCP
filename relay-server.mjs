@@ -21,7 +21,8 @@ const PROTOCOL_VERSION = '2025-06-18'
 const MAX_BODY_BYTES = 8 * 1024 * 1024
 const DEFAULT_REQUEST_TIMEOUT_MS = 900_000
 const DEFAULT_INSTRUCTIONS = 'DeepSeek Harness tools, relayed. Call tools/list, then tools/call with a name it returned. '
-  + 'Every call runs through Harness execution, so approvals, workspace scope and logging apply.'
+  + 'Every call runs through Harness execution, so approvals, workspace scope and logging apply to the '
+  + 'Harness’s own tools.'
 
 const json = (res, status, payload, extraHeaders = {}) => {
   const body = payload === undefined ? '' : JSON.stringify(payload)
@@ -68,6 +69,28 @@ export function hostIsLocal(host) {
 
 const rpcError = (id, code, message) => ({ jsonrpc: '2.0', id: id ?? null, error: { code, message } })
 
+/**
+ * The instructions for one handshake.
+ *
+ * A string is what a simple Host supplies; a function is how the plugin states
+ * the access level that is actually in force rather than the one configured at
+ * startup. A function that throws must not fail the handshake — a remote client
+ * that cannot initialize has no tools at all.
+ */
+function instructionsOf(bridge) {
+  let value
+  if (typeof bridge.instructions === 'function') {
+    try {
+      value = bridge.instructions()
+    } catch {
+      value = undefined
+    }
+  } else {
+    value = bridge.instructions
+  }
+  return typeof value === 'string' && value !== '' ? value : DEFAULT_INSTRUCTIONS
+}
+
 /** Constant-time bearer comparison; hashing first hides the token length. */
 function tokenMatches(expected, presented) {
   if (typeof expected !== 'string' || expected === '') return false
@@ -89,6 +112,7 @@ function tokenMatches(expected, presented) {
  * @param {string} [options.host] loopback address; defaults to 127.0.0.1
  * @param {string} [options.basePath] the shared path every profile also answers on; the
  *   bearer selects the profile there. Defaults to /relay.
+ * @param {() => object} [options.transport] what the public transport is doing, repeated by /health
  * @param {number} [options.requestTimeoutMs]
  * @param {(message: string) => void} [options.log]
  */
@@ -138,8 +162,10 @@ export function createRelayServer(options) {
             capabilities: { tools: { listChanged: false } },
             serverInfo: { name: 'relay-mcp', version: '0.2.0' },
             // The bridge states the sandbox this profile actually runs under; a Host
-            // that supplies nothing still gets a truthful minimum.
-            instructions: route.bridge.instructions ?? DEFAULT_INSTRUCTIONS,
+            // that supplies nothing still gets a truthful minimum. It may be a
+            // function, because the preset in force is only known once the
+            // profile's Agent is up — which can be after the row started.
+            instructions: instructionsOf(route.bridge),
           },
         }
 
@@ -186,7 +212,10 @@ export function createRelayServer(options) {
    * process — taking every profile on this port with it.
    */
   async function handleRequest(req, res) {
-    const url = new URL(req.url ?? '/', `http://${host}`)
+    // A fixed base: only the path is read, and an IPv6 host (`::1`) is not a
+    // valid authority without brackets, which made every request on such a bind
+    // throw before it was routed.
+    const url = new URL(req.url ?? '/', 'http://dsh.internal')
 
     // A page on any origin can reach a loopback port if it can point its own
     // hostname at 127.0.0.1; it cannot forge a loopback Host.
@@ -205,10 +234,18 @@ export function createRelayServer(options) {
         lastHandshakeAt: route.lastHandshakeAt ?? null,
         calls: route.calls,
         inFlight: route.inFlight,
-        tools: (await route.bridge.listTools().catch(() => [])).length,
+        // A bridge that can answer cheaply says so; this is an unauthenticated
+        // route, so it must not be the thing that starts a profile's Agent.
+        tools: typeof route.bridge.toolCount === 'function'
+          ? route.bridge.toolCount()
+          : (await route.bridge.listTools().catch(() => [])).length,
         ...(typeof route.bridge.stats === 'function' ? { profile: route.bridge.stats() } : {}),
       })))
-      return json(res, 200, { ok: true, port, profiles })
+      // Whether the public transport is really serving is not visible from here:
+      // the bridge is a separate process. Repeating what its supervisor says is
+      // the difference between "the row is up" and "the address works".
+      const transport = typeof options.transport === 'function' ? options.transport() : undefined
+      return json(res, 200, { ok: true, port, ...(transport === undefined ? {} : { transport }), profiles })
     }
     const presented = bearerOf(req.headers.authorization)
     const isBase = url.pathname === basePath || url.pathname === `${basePath}/`

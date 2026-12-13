@@ -1,7 +1,105 @@
 # Changelog
 
-## Unreleased
+## 1.0.4
 
+- **The bridge calls this endpoint, not whatever address a frame names.** A forwarded path was resolved
+  with `new URL(path, localUrl)`, which accepts `http://127.0.0.1:<other-port>/…` and `//host/…` as
+  readily as a path. The plugin enrolls with a shared Worker by default, so the relay is a third party —
+  and a compromised one could have used every enrolled machine as an HTTP proxy for its loopback services
+  and LAN, with the client's headers forwarded and the answer returned over the socket. A frame may now
+  name one `/…` path on the configured origin; anything else is refused before a request is made.
+- **Enrollment answers are bounded, and so is the token.** `/register` was read with `response.json()`,
+  which buffers whatever arrives: a hostile relay could make the app hold hundreds of megabytes inside the
+  10 s timeout and then write that as a credential the bridge had to fit into a WebSocket URL. Answers are
+  capped at 16 KiB — on the declared length and on the bytes actually read — and the token has to look
+  like one: 16 to 512 URL-safe characters.
+- **An oversized frame now fails its call instead of wedging the relay.** The Worker's body cap counted
+  UTF-16 units while `JSON.stringify` turns a NUL into six characters, so an 8 MiB body of NULs became a
+  ~50 MB frame past the platform's message ceiling; the failed `send()` was swallowed, the request waited
+  out the 15-minute timeout, and the socket still counted as connected, so the bridge never reconnected.
+  A body with raw control characters is refused (a JSON-RPC body never contains one), and a send failure
+  closes the socket and fails its waiters at once.
+- **The instructions say what the sandbox actually does.** `read-only` no longer claims that "only `<cwd>`
+  can be read": reads, listings and metadata are not confined in any mode, and the endpoint now says so
+  instead of telling the remote agent about a boundary it does not have. The escalation paragraph said
+  "the retry has to be the same command" and implied a ladder. What is enforced is that the wider mode
+  applies to that one call and that the approval card shows the call being made, so the text now says
+  that — including that a `read-only` profile is one hop from `danger-full-access`, and that a grant which
+  writes configuration persists.
+- **`mcpTools: false` covers the Harness's own MCP-resource readers.** `list_mcp_resources`,
+  `list_mcp_resource_templates` and `read_mcp_resource` are not `mcp__`-prefixed, so the switch left them
+  in place — reads of the same external programs it was turned off to stop. `team_task_*` also joins
+  `DEFAULT_EXCLUDE`: a row on the shared team board is work another local agent may pick up and start.
+- **A settings write is applied to the profile list on disk, not the one the page loaded with.** Every
+  write sent the whole array resolved from the config the row started with; two overlapping requests — or
+  a request and the sidebar's archive action — could silently drop a profile, or undo a removal and bring
+  it back with a fresh bearer and a recreated chat. The change is now resolved inside the config editor's
+  own write, against its current document, and writes are serialized per row.
+- **The README's security model matches the code.** Bearers separate profiles, not trust domains (every
+  profile runs as the same OS user, and reads are not confined); `GET /health` is the one unauthenticated
+  answer; `0600` is a POSIX mode and Windows ignores it; turn mode does record tool calls and their output
+  in the profile's own chat.
+- **Registration is bounded, and a web page cannot drive it.** `/register` used to instantiate a Durable
+  Object per request, so an open endpoint could create objects without limit; the token's hash now lives
+  as one key in a shared registry object, and the per-installation object is created by the first bridge
+  that connects. A registration carrying a browser `Origin` is refused — a page could otherwise make its
+  visitors create installations from their addresses — and `ALLOW_LEGACY_BRIDGE_TOKEN=false` retires the
+  deployment-wide secret once no installation predates per-install tokens.
+- **A moved or unreadable relay is diagnosed instead of quietly half-configured.** `publicUrl` now has to
+  be https (loopback `http://` for development), which is the same set the bridge accepts — the two used
+  to disagree, so an `http://` address validated here and produced a `bridge.json` the bridge refused,
+  re-registering a token on every start while publishing nothing. Pointing `publicUrl` at another relay
+  re-enrolls there, because the id and token were minted by the old one; a failed move says plainly that
+  nothing is published at the new address; and a `bridge.json` that cannot be parsed is kept as
+  `bridge.json.unreadable` instead of being overwritten with its fields dropped.
+- **The transport says what it is doing.** A spawn that fails asynchronously — an anti-virus block, a
+  binary replaced during an update — used to be logged once and then forgotten, leaving the bridge down
+  while `running()` still said yes; it now retries like any other failure. `GET /health` reports
+  `transport.phase`, so stepping aside for whatever holds port 53085 reads as `delegated` rather than as a
+  healthy row, and a bridge failure answers `504` with a generic message instead of echoing the runtime's
+  own. The bridge also drops `origin`, `referer`, `cookie` and `x-forwarded-for` rather than relaying the
+  browser's claims into a loopback endpoint.
+- **The access preset is read at handshake time, not guessed at startup.** A profile that names no
+  `access` used to be described to the remote agent as `workspace-write`, whatever the composition
+  actually set. The endpoint now asks the profile's Agent for the preset in force and says "not stated"
+  when it genuinely cannot, instead of asserting a boundary that may not exist.
+- **A public caller cannot pile work up, or read the runtime's mind.** Each waited-on call is a promise
+  and a timer inside the Durable Object, so the Worker now refuses work beyond `MAX_PENDING` (32 per
+  installation) with `429` rather than growing that set without limit. A failed request answers a generic
+  message — `500` and `504` bodies no longer repeat the runtime's own error text, which named internals.
+- **A burst is capped per installation, not per isolate.** A relayed request is limited to
+  `MAX_REQUESTS_PER_MINUTE` (300) for one installation, counted in that installation's own object, because
+  Cloudflare's rate-limit binding counts per isolate: 330 requests in a burst passed a 300/min binding
+  untouched on the live deployment. Registrations gained the same shape of ceiling across the whole relay
+  (300/min) inside the registry object, which a per-address limiter cannot provide. `GET /health` reports
+  `legacyTokenAccepted`, so a deployment says whether it still honours the shared secret.
+- **Port 53085 is asked who it is before the transport is handed to it.** The bridge answers a banner on
+  its guard port; the supervisor reads it, and treats a port held by anything else as downtime that it
+  keeps retrying rather than as a running transport. Stepping aside for a stray process used to look
+  exactly like a healthy row.
+- **A `read-only` profile no longer gets connector tools by default.** The mode promises that every write
+  and process launch is refused, and a tool another program answers is not the Harness's to refuse — so
+  `mcpTools` now defaults to `false` for a `read-only` profile (its own key still wins either way). The
+  installation-wide switch is unchanged for every other profile.
+- **`host: "::1"` produces a working endpoint.** The validator accepted an IPv6 loopback address while
+  every URL built from it was malformed (`http://::1:53090`), so each forwarded call answered `502` while
+  the listener was healthy. Addresses are bracketed where they become URLs, on both sides.
+- **A public address is advertised only when it can be served.** Enrollment can fail, and the endpoint
+  file still carried a `publicUrl` that answers `503` at the relay — an address a person copies and hands
+  to an agent. Until a usable bridge credential exists the file says loopback-only, and the log says why.
+- **One bad answer from a bridge costs one answer.** A header the platform refuses to carry (a bare CR in
+  a value), a status outside `200–599`, or a body on a `204` used to surface as a `500` carrying the
+  runtime's own message. Those are dropped or clamped now, `content-length` is not taken from the bridge
+  (the body is re-served here), and the client gets a generic `502`.
+
+## 1.0.3
+
+- **Publishing works on a machine that never configured anything.** The plugin ships the shared relay's
+  address, and on first start enrolls itself: `POST /register` on the Worker mints an installation id
+  and a bridge token for that machine alone, stores only the token's hash, and the plugin writes both
+  under `<dsh home>/mcp/` and starts the bridge. A shared bridge secret would have to be published with
+  the plugin, and anyone holding it could open a socket under another installation's id and read its
+  traffic — those installs keep working through the legacy secret, new ones never see it.
 - **One switch for tools answered by other MCP servers.** Settings → Relay MCP now opens with a **Tools**
   switch, on by default, that decides the installation-wide `mcpTools` value — so turning connectors off
   for every profile no longer means editing YAML. A profile's own `mcpTools` key still overrides it, and

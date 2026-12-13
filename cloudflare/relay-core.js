@@ -15,8 +15,21 @@
 /** How long one relayed MCP call may stay unanswered. */
 export const DEFAULT_TIMEOUT_MS = 15 * 60 * 1000
 
-/** Headers that describe one hop and must not be relayed. */
-const HOP_BY_HOP = new Set(['host', 'connection', 'upgrade', 'keep-alive', 'transfer-encoding', 'content-length', 'cf-connecting-ip', 'cf-ray', 'x-forwarded-proto', 'accept-encoding'])
+/**
+ * Headers that describe one hop, or one browser, and must not be relayed.
+ *
+ * The browser ones are not hop-by-hop, but they describe *the client's* page or
+ * IP, not this machine: forwarding `cookie`, `origin` or `x-forwarded-for` into
+ * a loopback endpoint hands it claims about a caller it cannot see. Nothing in
+ * the plugin reads them, so they are dropped where they become true.
+ */
+const HOP_BY_HOP = new Set([
+  'host', 'connection', 'upgrade', 'keep-alive', 'transfer-encoding', 'content-length',
+  'cf-connecting-ip', 'cf-ray', 'cf-visitor', 'cf-ipcountry', 'x-forwarded-proto',
+  'x-forwarded-for', 'x-forwarded-host', 'x-real-ip', 'forwarded', 'accept-encoding',
+  'origin', 'referer', 'cookie', 'dnt',
+  'sec-fetch-site', 'sec-fetch-mode', 'sec-fetch-dest', 'sec-fetch-user',
+])
 
 /**
  * Decide the headers the local Harness receives.
@@ -59,6 +72,12 @@ export function createRelay({ timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
     }
   }
 
+  /** Drop a socket; the last one going leaves nothing that could answer. */
+  function dropSocket(socket) {
+    sockets.delete(socket)
+    if (sockets.size === 0) failAll('the local bridge disconnected')
+  }
+
   return {
     /** Register a socket that can carry frames. */
     attach(socket) {
@@ -67,13 +86,23 @@ export function createRelay({ timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
 
     /** Drop a socket and fail whatever it was expected to answer. */
     detach(socket) {
-      sockets.delete(socket)
-      if (sockets.size === 0) failAll('the local bridge disconnected')
+      dropSocket(socket)
     },
 
     /** Whether any bridge is currently attached. */
     get connected() {
       return sockets.size > 0
+    },
+
+    /**
+     * How many calls are waiting for an answer.
+     *
+     * Each one is a promise and a timer held in this object, so an unbounded
+     * number is a memory problem long before it is a throughput problem: the
+     * Worker refuses new work once this reaches its own ceiling.
+     */
+    get depth() {
+      return pending.size
     },
 
     /** Resolve one inbound frame; unknown or duplicate ids are ignored. */
@@ -126,8 +155,19 @@ export function createRelay({ timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
         for (const socket of sockets) {
           try {
             socket.send(frame)
-          } catch {
-            // A dead socket is removed by its own close handler.
+          } catch (error) {
+            // A frame above the platform's message ceiling cannot be sent at
+            // all, and leaving the call pending meant it failed only at the
+            // 15-minute timeout — while the socket still counted as connected,
+            // so the local bridge never reconnected either. A send failure
+            // means this socket is done: drop it and fail its waiters now.
+            const reason = `the bridge socket refused the frame (${error instanceof Error ? error.message : String(error)})`
+            pending.delete(id)
+            clearTimeout(timer)
+            try { socket.close(1011, 'send failed') } catch { /* already gone */ }
+            dropSocket(socket)
+            reject(new Error(reason))
+            return
           }
         }
       })

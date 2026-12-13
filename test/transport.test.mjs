@@ -1,6 +1,8 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { selectForwardHeaders } from '../cloudflare/relay-core.js'
+import { createRelay, selectForwardHeaders } from '../cloudflare/relay-core.js'
+import { relayTarget } from '../cloudflare/target.mjs'
+import { relayResponse } from '../cloudflare/worker.js'
 
 describe('the bridge must not invent a credential', () => {
   it('forwards no Authorization when the client sent none', () => {
@@ -24,5 +26,119 @@ describe('the bridge must not invent a credential', () => {
       'x-custom': 'kept',
     })
     assert.deepEqual(forwarded, { 'x-custom': 'kept', host: '127.0.0.1' })
+  })
+
+  it('drops the browser’s own headers instead of relaying them as facts', () => {
+    // `cookie`, `origin` and `x-forwarded-for` describe the client's page and IP,
+    // not this machine. Nothing here reads them, so they stop at the bridge
+    // rather than arriving at a loopback endpoint as if they were true.
+    const forwarded = selectForwardHeaders({
+      authorization: 'Bearer the-client-token',
+      cookie: 'session=someone-elses',
+      origin: 'https://evil.example',
+      referer: 'https://evil.example/page',
+      'x-forwarded-for': '203.0.113.9',
+      'x-real-ip': '203.0.113.9',
+      'sec-fetch-site': 'cross-site',
+      'content-type': 'application/json',
+    })
+    assert.deepEqual(forwarded, {
+      authorization: 'Bearer the-client-token',
+      'content-type': 'application/json',
+      host: '127.0.0.1',
+    })
+  })
+})
+
+describe('a relayed path is a path, not an address', () => {
+  it('resolves the forwarded path against the local endpoint', () => {
+    assert.equal(relayTarget('/relay/work', 'http://127.0.0.1:53090').href, 'http://127.0.0.1:53090/relay/work')
+    assert.equal(relayTarget('/health', 'http://127.0.0.1:53090').pathname, '/health')
+    // A frame that carries no path is the configured target itself.
+    assert.equal(relayTarget('', 'http://127.0.0.1:53090/mcp').href, 'http://127.0.0.1:53090/mcp')
+  })
+
+  it('refuses an absolute URL, a protocol-relative path or a foreign origin', () => {
+    // The relay is a third party — this plugin enrolls with a shared Worker by
+    // default — and `new URL(path, localUrl)` would happily fetch any of these
+    // from the user's machine, with the client's headers and the answer returned.
+    for (const path of [
+      'http://127.0.0.1:52399/loopback-secret',
+      'https://example.com/collect',
+      '//127.0.0.1:52399/x',
+      '/\\127.0.0.1:52399/x',
+      'file:///etc/passwd',
+      'relay/work',
+    ]) {
+      assert.throws(() => relayTarget(path, 'http://127.0.0.1:53090'), /refused a relayed path/, path)
+    }
+  })
+})
+
+describe('a frame the socket cannot carry', () => {
+  it('fails the call at once instead of waiting out the timeout', async () => {
+    // An oversized frame used to leave the request pending for 15 minutes while
+    // the socket still counted as connected, so the bridge never reconnected and
+    // the whole relay looked dead.
+    const relay = createRelay({ timeoutMs: 60_000 })
+    const socket = {
+      closeCode: undefined,
+      send() { throw new Error('message too large') },
+      close(code) { this.closeCode = code },
+    }
+    relay.attach(socket)
+    await assert.rejects(
+      () => relay.request({ method: 'POST', path: '/relay/work', headers: {}, body: 'x' }),
+      /refused the frame/,
+    )
+    assert.equal(socket.closeCode, 1011, 'the socket is closed, so the bridge reconnects')
+    assert.equal(relay.connected, false, 'a socket that cannot send is not a bridge')
+  })
+
+  it('still relays on a socket that can', async () => {
+    const relay = createRelay({ timeoutMs: 1000 })
+    const socket = { send() {}, close() {} }
+    relay.attach(socket)
+    const pending = relay.request({ method: 'POST', path: '/relay/work', headers: {}, body: 'x' })
+    relay.receive(socket, JSON.stringify({ kind: 'response', id: '1', status: 200, headers: {}, body: 'ok' }))
+    assert.deepEqual(await pending, { status: 200, headers: {}, body: 'ok' })
+  })
+
+  it('counts the calls that are waiting, so a caller cannot pile them up', async () => {
+    const relay = createRelay({ timeoutMs: 1000 })
+    const socket = { send() {}, close() {} }
+    relay.attach(socket)
+    assert.equal(relay.depth, 0)
+    const pending = relay.request({ method: 'POST', path: '/relay/work', headers: {}, body: 'x' })
+    assert.equal(relay.depth, 1, 'a waiting call is one the object has to hold')
+    relay.receive(socket, JSON.stringify({ kind: 'response', id: '1', status: 200, headers: {}, body: 'ok' }))
+    await pending
+    assert.equal(relay.depth, 0)
+  })
+})
+
+describe('a bridge answer the platform cannot carry', () => {
+  it('keeps the answer, dropping only what cannot be sent', async () => {
+    // A value with a bare CR, a status outside 200–599, a body on a 204 — each
+    // used to surface as a 500 with the runtime's own message.
+    const answer = { status: 200, headers: { 'content-type': 'application/json', 'x-bad': 'a\r\nSet-Cookie: pwned=1', 'content-length': '999' }, body: '{}' }
+    const response = relayResponse(answer)
+    assert.equal(response.status, 200)
+    assert.equal(await response.text(), '{}')
+    assert.equal(response.headers.get('content-type'), 'application/json')
+    assert.equal(response.headers.get('x-bad'), null, 'a header the platform refuses is dropped')
+    assert.notEqual(response.headers.get('content-length'), '999', 'the body is re-served, so its length is not the bridge’s to state')
+  })
+
+  it('answers 502 for a status the platform would reject', () => {
+    assert.equal(relayResponse({ status: 99, headers: {}, body: '' }).status, 502)
+    assert.equal(relayResponse({ status: 'nonsense' }).status, 502)
+    assert.equal(relayResponse({}).status, 502)
+  })
+
+  it('sends no body with a 204', async () => {
+    const response = relayResponse({ status: 204, headers: {}, body: 'should not be here' })
+    assert.equal(response.status, 204)
+    assert.equal(await response.text(), '')
   })
 })

@@ -15,17 +15,46 @@ preview_urls = false
 [observability]
 enabled = true
 
-# One Durable Object owns the single outbound WebSocket from your machine and
-# correlates each MCP request with its answer.
+# One Durable Object per installation owns the single outbound WebSocket from
+# that machine and correlates each MCP request with its answer. A second one
+# holds the credentials of installations that registered but never connected, so
+# an open /register costs a storage key rather than a whole object.
 [durable_objects]
-bindings = [{ name = "HUB", class_name = "BridgeHub" }]
+bindings = [
+  { name = "HUB", class_name = "BridgeHub" },
+  { name = "REGISTRY", class_name = "InstallRegistry" },
+]
 
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["BridgeHub"]
 
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["InstallRegistry"]
+
+# Optional: 20 registrations per address per minute. Without a limiter binding the
+# code simply skips the check.
+[[ratelimits]]
+name = "REGISTRATION_LIMITER"
+namespace_id = "918273645"
+simple = { limit = 20, period = 60 }
+
+# Requests per installation per minute.
+[[ratelimits]]
+name = "RELAY_LIMITER"
+namespace_id = "918273646"
+simple = { limit = 300, period = 60 }
+
 [vars]
 MCP_PATH = "/mcp"
 MAX_BODY_BYTES = "8388608"
+# Calls one installation may have waiting on its bridge at once.
+MAX_PENDING = "32"
+# Relayed requests per minute for one installation, enforced in its own object.
+MAX_REQUESTS_PER_MINUTE = "300"
 # Ceiling for one relayed call; a long-running tool may legitimately need it.
 RELAY_TIMEOUT_MS = "900000"
+# "false" retires the deployment-wide BRIDGE_TOKEN, which only installations from
+# before per-install tokens still present. Set it once none are left.
+# ALLOW_LEGACY_BRIDGE_TOKEN = "false"

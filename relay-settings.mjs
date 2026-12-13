@@ -85,7 +85,7 @@ const messageOf = (error) => (error instanceof Error ? error.message : String(er
  *   webServer: object,
  *   config: () => { port: number, host: string, profiles: Array<Record<string, any>> },
  *   describe: (id: string) => { sessionId: string, running: boolean, url: string | null, error: string | null },
- *   save: (patch: { profiles?: Array<Record<string, unknown>>, mcpTools?: boolean }) => Promise<void>,
+ *   save: (change: Record<string, unknown> | ((current: Record<string, any>) => Record<string, unknown>)) => Promise<void>,
  *   canSave: () => boolean,
  *   workspaces: () => Array<{ id: string, title: string, path: string }>,
  *   presets: () => Array<{ value: string, label: string }>,
@@ -192,17 +192,31 @@ export function installSettings(hooks) {
   }
 
   /**
-   * Save a candidate list and answer with it.
+   * Apply one change to the profile list and answer with the list written.
    *
-   * The candidate is validated here first: startup runs the same rules, so a
-   * profile that would fail to start is refused with its reason instead of
-   * being written and taking the whole row down on the next recomposition.
+   * The change runs against the profiles the config file holds **when the write
+   * happens**, not the ones this row started with. Two settings requests that
+   * overlap would otherwise each resolve their own stale array, and the last
+   * write would drop the other's profile — or undo a removal, minting a fresh
+   * bearer and recreating the chat.
+   *
+   * Startup runs the same rules, so a candidate that could not start is refused
+   * here instead of being written and taking the row down.
    */
-  const commit = async (profiles) => {
-    rule(() => validateConfig({ ...hooks.config(), profiles }))
-    await hooks.save({ profiles })
-    return await view(profiles)
+  const write = async (change) => {
+    let written
+    await hooks.save((current) => {
+      written = rule(() => {
+        const profiles = change(Array.isArray(current?.profiles) ? current.profiles : [])
+        validateConfig({ ...current, profiles })
+        return profiles
+      })
+      return { profiles: written }
+    })
+    return written ?? hooks.config().profiles
   }
+
+  const commit = async (change) => await view(await write(change))
 
   const methods = {
     async state() {
@@ -226,41 +240,43 @@ export function installSettings(hooks) {
         throw badRequest('choose one of this Harness’s workspaces; a profile cannot create one')
       }
       const access = accessOf(payload)
-      const profiles = hooks.config().profiles
-      // A random tail, not the name alone: the id is part of the public path.
-      const id = mintProfileId(name, profiles.map((profile) => profile.id))
-      const profile = { id, name, cwd, ...(typeof access === 'string' ? { access } : {}) }
-      return await commit([...profiles, profile])
+      return await commit((profiles) => {
+        // A random tail, not the name alone: the id is part of the public path.
+        // Minted against the list being written, so a concurrent create cannot
+        // take the id this one just chose.
+        const id = mintProfileId(name, profiles.map((profile) => profile.id))
+        return [...profiles, { id, name, cwd, ...(typeof access === 'string' ? { access } : {}) }]
+      })
     },
 
     async update(payload) {
       requireWritable()
       const profile = profileOf(payload)
       const access = accessOf(payload)
-      const next = { ...profile }
-      if (payload.name !== undefined) {
-        const name = rule(() => requireName(payload.name))
-        next.name = name
-        // The chat is named from `title`, falling back to `name`. A profile
-        // that carries an explicit title keeps the two in step, otherwise
-        // renaming here would silently not rename the chat.
-        if ('title' in next) next.title = name
-      }
-      if (access === null) delete next.access
-      else if (typeof access === 'string') next.access = access
-      const profiles = hooks.config().profiles.map((candidate) => (candidate.id === profile.id ? next : candidate))
-      return await commit(profiles)
+      const name = payload.name === undefined ? undefined : rule(() => requireName(payload.name))
+      return await commit((profiles) => profiles.map((candidate) => {
+        if (candidate.id !== profile.id) return candidate
+        const next = { ...candidate }
+        if (name !== undefined) {
+          next.name = name
+          // The chat is named from `title`, falling back to `name`. A profile
+          // that carries an explicit title keeps the two in step, otherwise
+          // renaming here would silently not rename the chat.
+          if ('title' in next) next.title = name
+        }
+        if (access === null) delete next.access
+        else if (typeof access === 'string') next.access = access
+        return next
+      }))
     },
 
     async remove(payload) {
       requireWritable()
       const profile = profileOf(payload)
-      const profiles = hooks.config().profiles.filter((candidate) => candidate.id !== profile.id)
       // Save first, then clean up, and answer from the view last: if the view
       // failed, the old order skipped the cleanup of a profile that was already
       // gone from the config — leaving its bearer file behind.
-      rule(() => validateConfig({ ...hooks.config(), profiles }))
-      await hooks.save({ profiles })
+      const written = await write((profiles) => profiles.filter((candidate) => candidate.id !== profile.id))
       // The bearer file must not outlive the profile it belonged to. The plugin
       // also stops listening, so this is cleanup, not revocation.
       try { hooks.endpoints.forget(profile.id) } catch (error) { log(`cannot delete the bearer file: ${messageOf(error)}`) }
@@ -271,7 +287,7 @@ export function installSettings(hooks) {
       } catch (error) {
         log(`cannot archive the chat of ${profile.id}: ${messageOf(error)}`)
       }
-      return await view(profiles)
+      return await view(written)
     },
 
     /**

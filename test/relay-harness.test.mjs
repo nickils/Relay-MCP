@@ -55,8 +55,21 @@ describe('createProfileHarness', () => {
     assert.match(confined, /sandbox_permissions/)
     assert.match(confined, /justification/)
 
-    assert.match(profileInstructions({ access: 'read-only', cwd: 'C:\\w' }), /read-only/)
+    const readOnly = profileInstructions({ access: 'read-only', cwd: 'C:\\w' })
+    assert.match(readOnly, /read-only/)
+    // `read-only` refuses mutations; it does not confine observation. Saying
+    // "only this directory can be read" would tell the remote agent that a
+    // boundary exists where there is none.
+    assert.match(readOnly, /Reads are not confined/)
+    assert.doesNotMatch(readOnly, /only C:\\w can be read/)
     assert.match(profileInstructions({ access: 'danger-full-access' }), /unrestricted/)
+
+    // With no configured preset the endpoint cannot know what is in force, and
+    // guessing `workspace-write` told a `danger-full-access` profile that its
+    // writes were refused.
+    const unknown = profileInstructions({ cwd: 'C:\\w' })
+    assert.match(unknown, /not stated/)
+    assert.doesNotMatch(unknown, /workspace-write —/)
   })
 
   it('says that the sandbox stops at the Harness’s own tools', () => {
@@ -161,13 +174,16 @@ describe('createProfileHarness', () => {
     ctx.tools.getAll = () => [
       { name: 'pwsh', description: 'Run a command' },
       { name: 'mcp__Obsidian-Vault__write_note', description: 'Write a note' },
+      { name: 'list_mcp_resources', description: 'List resources' },
+      { name: 'read_mcp_resource', description: 'Read a resource' },
       { name: 'create_goal', description: 'Keep working across rounds' },
+      { name: 'team_task_create', description: 'Start work elsewhere' },
     ]
     const open = createProfileHarness(ctx, { profileId: 'main', cwd: 'C:\\work\\main' })
     assert.deepEqual(
       (await open.listTools()).map((tool) => tool.name),
-      ['pwsh', 'mcp__Obsidian-Vault__write_note'],
-      'a goal tool stays out even with connector tools in',
+      ['pwsh', 'mcp__Obsidian-Vault__write_note', 'list_mcp_resources', 'read_mcp_resource'],
+      'a goal or team-board tool stays out even with connector tools in',
     )
 
     const closed = createProfileHarness(ctx, { profileId: 'main', cwd: 'C:\\work\\main', mcpTools: false })
@@ -175,6 +191,12 @@ describe('createProfileHarness', () => {
     // Guessing the hidden name is refused by the call path too, not just by the list.
     await assert.rejects(
       () => closed.callTool('mcp__Obsidian-Vault__write_note', {}, undefined),
+      /is not offered to this Relay profile/,
+    )
+    // The Harness's own MCP-resource readers are not `mcp__`-prefixed, and they
+    // read the same other programs: the switch has to take them too.
+    await assert.rejects(
+      () => closed.callTool('read_mcp_resource', {}, undefined),
       /is not offered to this Relay profile/,
     )
   })

@@ -1,7 +1,9 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { API_PREFIX, installSettings } from '../relay-settings.mjs'
-import { profileIdFor, requireName, requireWorkspace, validateConfig } from '../relay-config.mjs'
+import {
+  effectiveMcpTools, hostForUrl, profileIdFor, requireName, requireWorkspace, SHARED_RELAY, validateConfig,
+} from '../relay-config.mjs'
 
 /** A web server that records what a plugin mounts and hands the route back. */
 function makeWebServer() {
@@ -54,11 +56,16 @@ function makeResponse() {
 
 /** Mount the API over an in-memory profile list and return the one route. */
 function mount(overrides = {}) {
-  const state = {
-    port: 53090,
-    host: '127.0.0.1',
-    profiles: [{ id: 'main', name: 'main', cwd: 'C:\\work', access: 'workspace-write' }],
-  }
+  // `config` is the document the file holds: a test may shape it, but reads and
+  // writes must then see the same object, or the mock stops modelling the Host.
+  const { config: initialConfig, ...rest } = overrides
+  const state = initialConfig === undefined
+    ? {
+      port: 53090,
+      host: '127.0.0.1',
+      profiles: [{ id: 'main', name: 'main', cwd: 'C:\\work', access: 'workspace-write' }],
+    }
+    : { ...initialConfig() }
   const saved = []
   const forgotten = []
   const archived = []
@@ -72,7 +79,10 @@ function mount(overrides = {}) {
       url: `http://127.0.0.1:53090/relay/${id}`,
       error: null,
     }),
-    save: async (patch) => {
+    save: async (change) => {
+      // The plugin sends a change, and the Host applies it to the document the
+      // file holds at write time; the mock applies it to the live state.
+      const patch = typeof change === 'function' ? change(state) : change
       saved.push(patch)
       if (Array.isArray(patch.profiles)) state.profiles = patch.profiles
       if (typeof patch.mcpTools === 'boolean') state.mcpTools = patch.mcpTools
@@ -86,7 +96,7 @@ function mount(overrides = {}) {
       forget: (id) => { forgotten.push(id) },
     },
     archive: async (sessionId) => { archived.push(sessionId) },
-    ...overrides,
+    ...rest,
   }
   installSettings(hooks)
   return { route: webServer.registered[0], state, saved, forgotten, archived, hooks }
@@ -182,12 +192,27 @@ describe('profile configuration rules', () => {
   })
 
   it('reads publicUrl as an origin, and refuses anything that is not one', () => {
-    assert.equal(validateConfig({ profiles: [] }).publicUrl, '')
+    // The shared relay is built in: a machine that installs the plugin can
+    // publish without deploying anything. An explicit '' is how a row says it
+    // would rather stay on loopback.
+    assert.equal(validateConfig({ profiles: [] }).publicUrl, SHARED_RELAY)
+    assert.equal(validateConfig({ profiles: [], publicUrl: '' }).publicUrl, '')
     assert.equal(
       validateConfig({ publicUrl: 'https://relay.example/', profiles: [] }).publicUrl,
       'https://relay.example',
     )
-    assert.throws(() => validateConfig({ publicUrl: 'relay.example', profiles: [] }), /must be an http\(s\) URL/)
+    assert.throws(() => validateConfig({ publicUrl: 'relay.example', profiles: [] }), /must be an https:\/\/ URL/)
+  })
+
+  it('accepts plain http only for a loopback development relay', () => {
+    // The relay is handed this machine's bridge token over that link, so an
+    // `http://` address would exchange a credential in the clear — and the bridge
+    // refused such a file, which is how a validated config published nothing.
+    assert.equal(validateConfig({ publicUrl: 'http://127.0.0.1:8787', profiles: [] }).publicUrl, 'http://127.0.0.1:8787')
+    assert.equal(validateConfig({ publicUrl: 'http://localhost:8787', profiles: [] }).publicUrl, 'http://localhost:8787')
+    for (const value of ['http://relay.example', 'http://192.168.1.10:8787', 'http://127.0.0.1.evil.example']) {
+      assert.throws(() => validateConfig({ publicUrl: value, profiles: [] }), /must be an https:\/\/ URL/, value)
+    }
   })
 
   it('refuses to listen anywhere but loopback', () => {
@@ -198,6 +223,28 @@ describe('profile configuration rules', () => {
     assert.throws(() => validateConfig({ host: '0.0.0.0', profiles: [] }), /loopback address/)
     assert.throws(() => validateConfig({ host: '192.168.1.10', profiles: [] }), /loopback address/)
     assert.throws(() => validateConfig({ host: 'relay.example', profiles: [] }), /loopback address/)
+  })
+
+  it('writes an IPv6 loopback address so that it is a URL', () => {
+    // `::1` is a valid bind address but `http://::1:53090` is not a URL, so the
+    // endpoint's own address failed to parse and every forwarded call answered
+    // 502 while the listener was perfectly healthy.
+    assert.equal(hostForUrl('127.0.0.1'), '127.0.0.1')
+    assert.equal(hostForUrl('localhost'), 'localhost')
+    assert.equal(hostForUrl('::1'), '[::1]')
+  })
+
+  it('keeps connector tools away from a read-only profile unless it asks', () => {
+    // Read-only promises that every write and process launch is refused, and a
+    // tool another program answers is not the Harness's to refuse: offering one
+    // is how a "read-only" remote agent writes to a vault.
+    assert.equal(effectiveMcpTools({ access: 'read-only' }, { mcpTools: true }), false)
+    assert.equal(effectiveMcpTools({ access: 'read-only' }, { mcpTools: false }), false)
+    // A profile that says so out loud still gets them, either way.
+    assert.equal(effectiveMcpTools({ access: 'read-only', mcpTools: true }, { mcpTools: false }), true)
+    assert.equal(effectiveMcpTools({ access: 'workspace-write' }, { mcpTools: true }), true)
+    assert.equal(effectiveMcpTools({ access: 'workspace-write' }, { mcpTools: false }), false)
+    assert.equal(effectiveMcpTools({}, { mcpTools: false }), false)
   })
 })
 
@@ -433,5 +480,28 @@ describe('settings API', () => {
       assert.equal(body.error.code, 'bad-request')
     }
     assert.equal(saved.length, 0)
+  })
+
+  it('resolves a change against the config the file holds, not the row snapshot', async () => {
+    // A mounted handler only ever sees the config its row started with, and that
+    // snapshot never refreshes. Resolving a new list from it is how an
+    // overlapping write silently disappeared — or undid a removal.
+    const mounted = mount()
+    const stale = { ...mounted.state, profiles: [...mounted.state.profiles] }
+    Object.assign(mounted.hooks, { config: () => stale })
+    // Another writer has since added a profile to the file.
+    mounted.state.profiles = [...mounted.state.profiles, { id: 'other', name: 'other', cwd: 'C:\\work' }]
+
+    const { body } = await call(mounted.route, 'create', { name: 'Second', cwd: 'C:\\work' })
+    assert.deepEqual(
+      mounted.saved[0].profiles.map((profile) => profile.id).slice(0, 2),
+      ['main', 'other'],
+      'the write must start from the list on disk',
+    )
+    assert.equal(mounted.saved[0].profiles.length, 3)
+    assert.deepEqual(
+      body.value.profiles.map((profile) => profile.id),
+      mounted.saved[0].profiles.map((profile) => profile.id),
+    )
   })
 })

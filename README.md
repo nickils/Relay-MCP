@@ -22,11 +22,11 @@ turn, message or prompt is ever generated on this side.
 |---|---|
 | **Your tools, their agent** | The remote agent sees the profile's real tool registry — the same `pwsh`, `read`, `write`, `web_search`, whatever the preset mounts — and calls them over MCP. Nothing is wrapped, reimplemented or simulated. |
 | **One chat per profile** | Each profile is an ordinary Harness Session under the workspace you choose, so the sidebar shows what ran: turns, tool calls, results. It survives restarts. |
-| **A bearer per profile** | One listener, one path, one token per profile. A token that opens `work` cannot open `home`, and rotating one leaves the others alone. |
-| **Sandboxed by default** | `workspace-write` unless you say otherwise, and the endpoint's `initialize` tells the remote agent exactly that — including how to ask you for a one-shot escalation. |
-| **A public address, without a tunnel** | Ship the included Cloudflare Worker and hand out `<publicUrl>/<installId>/relay/` — one address for the whole installation, with the bearer choosing the profile. The plugin runs the outbound bridge itself, in the background with no console window and no scheduled task, and restarts it if it dies. The connection is outbound, so no port forwarding and no hostname that changes after a reboot. |
+| **A bearer per profile** | One listener, one path, one token per profile. A token that opens `work` cannot open `home`, and rotating one leaves the others alone — though every profile runs as you, so a bearer separates profiles, not trust domains. |
+| **Sandboxed by default** | `workspace-write` unless you say otherwise, and the endpoint's `initialize` tells the remote agent exactly that — including that reads are never confined, and how to ask you for a one-shot escalation. |
+| **A public address, without a tunnel** | A shared relay is built in: on first start the plugin enrolls this machine and you hand out `<publicUrl>/<installId>/relay/` — one address for the whole installation, with the bearer choosing the profile. The plugin runs the outbound bridge itself, in the background with no console window and no scheduled task, and restarts it if it dies. The connection is outbound, so no port forwarding and no hostname that changes after a reboot. |
 | **Speaks your language** | The settings page, the inert composer's placeholder and the plugin's own entry follow the Harness language setting. Every language the Harness ships is translated — English, 简体中文, 日本語, Español, Français, Deutsch, Русский, Português — and anything else falls back to English. Nothing to configure. |
-| **Nothing to build** | Plain ES modules. No bundler, no dependencies, no build step — and 93 tests. |
+| **Nothing to build** | Plain ES modules. No bundler, no dependencies, no build step — and 147 tests. |
 
 ## Install
 
@@ -70,10 +70,15 @@ profile's `cordis.patch.yml` (an absolute `cwd` is required):
         cwd: C:\Users\you\.dsh\relay\main
 ```
 
-Reaching an agent **off this machine** needs a public transport, because the endpoint binds loopback
-only: deploy the included Cloudflare Worker — see [cloudflare/README.md](https://github.com/nickils/Relay-MCP/blob/main/cloudflare/README.md) —
-then set `publicUrl`. The plugin starts the outbound bridge itself whenever that row is active, so
-there is no window to keep open and no task to keep scheduled.
+Reaching an agent **off this machine** works with nothing to set up. The endpoint itself binds
+loopback only, so publishing goes through a relay in front of it — and the plugin ships a default one:
+on first start it asks the shared Worker for this machine's own installation id and bridge token,
+writes both under `<dsh home>/mcp/`, and starts the outbound bridge itself. No deployment, no URL to
+paste, no window to keep open and no task to schedule.
+
+Two ways to differ, both in the config: point `publicUrl` at your own Worker
+([cloudflare/README.md](https://github.com/nickils/Relay-MCP/blob/main/cloudflare/README.md) has the
+deploy steps), or set `publicUrl: ''` to stay on loopback and publish nothing.
 The plugin prints the address to give the remote agent in Settings; without a transport, the address is
 `http://127.0.0.1:53090/relay/`, which only that machine can use.
 
@@ -122,6 +127,7 @@ public relay forwards, so the path a remote agent uses is the same one this plug
   name: dsh-relay-mcp
   config:
     port: 53090
+    publicUrl: https://mcp.relay-mcp.workers.dev   # the shared relay; '' keeps it on loopback
     mcpTools: true                  # offer MCP-server tools to every profile (the default)
     profiles:
       - id: main
@@ -153,12 +159,20 @@ writes the installation-wide `mcpTools` value. Use the file for fields the page 
 `port` is the single loopback port all profiles share, and `host` is a loopback address — `127.0.0.1` or
 `::1`, and nothing else: a wider bind is refused at startup, because this listener authenticates with
 bearers and the public path is the bridge's job. `publicUrl` is the https origin a public relay publishes
-it under. Leave it out and the settings page shows the loopback address and says the profile is only
-reachable on this machine — it never displays an address nobody can reach.
+it under. Leave it out and the plugin uses the shared relay it ships for, enrolling this machine the
+first time it starts; set it to `''` to stay on loopback, where the settings page says the profile is
+only reachable on this machine instead of showing an address nobody can reach. Plain `http://` is
+accepted only for a loopback development relay (`http://127.0.0.1:8787`), because the bridge hands that
+relay this machine's credential. Pointing `publicUrl` at a *different* relay re-enrolls: the installation
+id and the token were minted by the old one and mean nothing at the new one.
 
 `bridge` decides who keeps the outbound bridge running: it is on by default once `publicUrl` is set,
 and the plugin supervises the process — started with no console window, restarted with backoff when it
-exits, stopped when the row stops. Set `bridge: false` only if something else already keeps it alive.
+exits, restarted after a spawn that fails asynchronously (an anti-virus block, a replaced binary), stopped
+when the row stops. Set `bridge: false` only if something else already keeps it alive. If something else
+holds the bridge's guard port the plugin steps aside rather than fighting for it, and `GET /health`
+reports `transport.phase: "delegated"` — which is the difference between "the row is up" and "the public
+address works".
 
 The address a remote agent is given is the installation's, not the profile's:
 
@@ -185,17 +199,25 @@ Bearers are minted on first start and stored `0600`; rotate by editing the endpo
 token** on the settings page (the token is re-read per request, so no restart is needed).
 
 `access` is the profile's permission preset — the same sandbox-plus-approval bundle the app's own access
-selector sets. `read-only` keeps it to reading, `workspace-write` lets it change files inside `cwd` and asks
-you about anything beyond that, `danger-full-access` is unrestricted and never asks. The choice is applied
-to the profile's Session as an ordinary Harness permission change, so it shows up in that chat's own
-controls and survives restarts. Omit it to keep whatever the composition ships with.
+selector sets. `read-only` refuses every write and every process launch, `workspace-write` lets it change
+files inside `cwd` and asks you about anything beyond that, `danger-full-access` is unrestricted and never
+asks. The choice is applied to the profile's Session as an ordinary Harness permission change, so it shows
+up in that chat's own controls and survives restarts. Omit it to keep whatever the composition ships with.
+
+None of these confine *reading*. The sandbox fences writes, edits, deletes, moves and process launches;
+listing or reading a file elsewhere on this machine works exactly as it does for you, in every mode. The
+endpoint tells the remote agent that, because a boundary it believes in but does not have is worse than no
+boundary at all.
 
 `GET /health` on the same port answers without a bearer: one entry per profile with its path, call counters,
-live tool count, and the profile's Session, name, access and open turn. It exists for the loopback operator,
-which is the only place that port is reachable.
+live tool count, and the profile's Session, name, access and open turn — plus `transport`, which says what
+the outbound bridge is doing (`starting`, `running`, `delegated`, `failed`, `stopped`). It exists for the
+loopback operator, which is the only place that port is reachable.
 
 `DEFAULT_EXCLUDE` keeps human-in-the-loop and installation-management tools away from a remote agent:
-`ask_user_question`, `present`, `subagent*`, `workflow`, `plugin_manager`, `schedule_*` and friends.
+`ask_user_question`, `present`, `subagent*`, `workflow`, `plugin_manager`, `schedule_*`, `team_task_*`
+(a row on the shared team board is work another agent may start locally) and friends. A profile can add to
+that set with `exclude`; it cannot shorten it.
 
 ## What the profile chat shows
 
@@ -307,20 +329,26 @@ Two qualifications, because an overclaim is worse than a caveat:
   (`mcp__*`) is only piped bytes by the Harness — its file writes and process launches are that
   program's, not the sandbox's. Those tools are **offered by default**, because the connectors on
   this machine are part of what it can do, and `mcpTools: false` on a profile narrows it back to the
-  tools the sandbox actually governs. The endpoint's `initialize` says which case is in force.
+  tools the sandbox actually governs — including the Harness's own `list_mcp_resources` and
+  `read_mcp_resource`, which are not `mcp__`-prefixed but read the same other programs. The
+  endpoint's `initialize` says which case is in force.
 - Excluded tools are refused **by name** as well as hidden from the list. `create_goal` and
   `update_goal` are in that set: a goal keeps the session working across automatic rounds, so a
   remote call could start local model turns here.
 
-What makes it grantable is `sandbox_permissions` on the call itself. Retrying the *same* call once
-with `sandbox_permissions` (`workspace-write` or `danger-full-access`) and a `justification`
-raises a Harness approval request, and the human answers it in the Relay chat: the ordinary
-approval card takes the composer's place, which is why a Relay chat's own composer is inert. The
-grant covers that one call; nothing widens for later ones.
+What makes it grantable is `sandbox_permissions` on the call itself. The call carries
+`sandbox_permissions` (`workspace-write` or `danger-full-access`) and a `justification`, which raises
+a Harness approval request; the human answers it in the Relay chat, where the ordinary approval card
+takes the composer's place — which is why a Relay chat's own composer is inert. What is enforced is
+that the wider mode applies to **that one call**, and that the card shows the call being made. It is
+not enforced that the call is one that was already refused: nothing compares it to a previous
+attempt, so the human reading the card is the check. Nor is the ladder a ladder — from `read-only`
+the next widen is `danger-full-access`, not `workspace-write`. A grant that writes configuration,
+such as a profile's `access`, does persist: it changes later calls rather than one.
 
 A remote model cannot infer any of that from a tool schema, so the endpoint's `initialize` result
-says it in `instructions` — the sandbox in force, the `cwd` it applies to, and how to ask. Two
-limits come from the Host rather than from this plugin:
+says it in `instructions` — the sandbox in force, the `cwd` it applies to, that reads are not
+confined, and how to ask. Two limits come from the Host rather than from this plugin:
 
 - the request is answered by a browser holding that chat open. With no Harness window on it the
   request fails closed at once, so the call errors instead of hanging.
@@ -332,12 +360,19 @@ limits come from the Host rather than from this plugin:
 - Listener binds `127.0.0.1` only. Publishing is the relay's job, not this plugin's.
   `host` is validated as loopback and never merely defaulted, so a config edit cannot widen it.
 - One listener, one bearer per path: a token that belongs to another profile does not open this one.
+- A bearer separates profiles, **not trust domains**. Every profile's tools run as the same OS user,
+  and reads are not confined (see above), so a relayed agent can read another profile's bearer file
+  under `<dsh home>/mcp/`. The honest deployment rule is one remote agent per machine, or every
+  relayed profile at the same access level — the endpoint file's own note says the same thing.
 - Bearers are 32 random bytes, compared by SHA-256 digest in constant time before any protocol handling;
-  nothing is answered unauthenticated. Nothing is ever logged.
+  nothing is answered unauthenticated except `GET /health`, which reports paths, counters and profile
+  names and never a token. Nothing is ever logged.
 - `tools/call` only accepts names the registry **currently** lists — no stale names reach execution — and
   only runs them through the profile's Agent (`withInitiator` + `runMaintenance`), so Harness keeps
   ownership of validation, approval, sandbox policy, workspace scope and logging.
-- Bearer files are written `0600` in a `0700` directory, and the token is re-read per request, so a
+- Bearer files are written `0600` in a `0700` directory on every Host that honours POSIX modes (on
+  Windows the modes are ignored and the file is protected by the user's profile directory instead), and
+  the token is re-read per request, so a
   rotation takes effect immediately and a stale token stops working. A bearer file whose profile is no
   longer configured is deleted at startup, so a secret cannot outlive the row it belonged to.
 - The settings route is registered with `auth: 'required'`: the Host's carrier verifies the browser and
@@ -348,10 +383,35 @@ limits come from the Host rather than from this plugin:
 - Request bodies on the MCP endpoint are capped at 8 MiB, a call is aborted when its client disconnects,
   and a dispatched call always gets a closing log entry even if it throws.
 - A request whose `Host` is not loopback is refused, so a page that points its own hostname at
-  `127.0.0.1` cannot read this port; a `404` no longer lists the routes it does have.
+`127.0.0.1` cannot read this port; a `404` no longer lists the routes it does have.
 - Over the public transport the **Worker refuses any request without an `Authorization` header**, and the
-  bridge forwards the client's headers untouched — it never mints a credential. (A bridge that filled in
-  the profile's own bearer was a real hole: it turned an anonymous request into an authenticated one.)
+  bridge forwards the client's credential untouched — it never mints one. (A bridge that filled in the
+  profile's own bearer was a real hole: it turned an anonymous request into an authenticated one.) The
+  browser's own headers — `origin`, `referer`, `cookie`, `x-forwarded-for` — are dropped instead of being
+  relayed into a loopback endpoint as if they described this machine.
+- A relayed request is relayed to a **path on this listener**, never to an address the relay chose: an
+  absolute URL, a `//host/…` path or anything resolving to another origin is refused before a socket is
+  opened, so a compromised relay cannot use the bridge as a proxy for the rest of this machine or the LAN.
+- Enrollment answers are capped at 16 KiB and the bridge token has to look like one, so a hostile relay
+  cannot make the app buffer a credential of its choosing.
+- **Registration is bounded and cannot be driven from a page.** `/register` mints the id and token, keeps
+  only the token's hash in one shared registry object — a storage key per installation, not a Durable
+  Object per request — and refuses a request carrying a browser `Origin`, so no web page can make its
+  visitors create installations from their addresses. A `/register` response is never cached, and a relay
+  answer's own message is not echoed back to a caller. `ALLOW_LEGACY_BRIDGE_TOKEN=false` retires the
+  deployment-wide secret that installations from before per-install tokens still present.
+- A `publicUrl` that moved, or a `bridge.json` that cannot be parsed, is diagnosed rather than quietly
+  half-configured: the moved relay re-registers, a broken file is kept as `bridge.json.unreadable`, and a
+  failed move says plainly that nothing is published at the new address.
+- A caller can have at most `MAX_PENDING` (32) calls waiting on one installation, and at most
+  `MAX_REQUESTS_PER_MINUTE` (300) relayed requests a minute, counted in that installation's own object.
+  Beyond either the Worker answers `429` instead of holding work in memory. Cloudflare's rate-limit
+  binding counts per isolate — measured: a 330-request burst passed a 300/min binding untouched — so that
+  binding is an edge filter and the object's own counter is the ceiling that holds. Error answers are
+  generic: a runtime message goes to the deployment's log, not to a public client.
+- An installation id is a routing key, and it also reveals whether that machine is online: a request to a
+  disconnected installation gets `503` where a wrong bearer gets `401`. That is not hidden, because the id
+  travels in a URL a remote agent is given; treat it as an address, not a secret.
 
 What the remote agent can *do* is the honest part of the model: it holds the profile's tool list, so it
 can run those tools. The protection is not that it is limited to "safe" tools — it is that the Harness's
@@ -362,8 +422,8 @@ like a colleague with that profile's access.
 ## Current state
 
 Working: bearer-gated endpoint, profile Sessions with resume, turn mode, a composer that is closed for
-Relay chats, per-profile access with the escalation ladder stated to the remote agent, profile
-management from Settings, one public path per installation, per-profile exclusions, 93 tests.
+Relay chats, per-profile access stated to the remote agent, profile management from Settings, self
+enrollment with the shared relay, one public path per installation, per-profile exclusions, 147 tests.
 
 Not built yet: the model-picker marker, and removing Archive / Fork / Rename from a Relay chat's sidebar
 menu — those are built-in `ui-workspace` contributions a plugin cannot take away.
@@ -389,7 +449,9 @@ menu — those are built-in `ui-workspace` contributions a plugin cannot take aw
   tools it exposes can of course write wherever your sandbox allows, which is the point.
 - **Approvals** — unchanged by the plugin. A remote call that wants to leave the sandbox raises the
   ordinary approval card in that profile's Relay chat, and you answer it there.
-- **Never** — a model turn, a prompt, an API key, or a copy of tool payloads or conversation.
+- **Never** — a model turn, a prompt, or an API key. Turn mode does record tool calls, their arguments
+  and their output in the profile's own chat; that log is the chat's, written by the Harness under its own
+  session, not a copy made for the relay.
 
 ## Category
 

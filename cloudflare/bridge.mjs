@@ -18,11 +18,16 @@
 import { appendFileSync, readFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { selectForwardHeaders } from './relay-core.js'
+import { relayTarget } from './target.mjs'
 
-const home = join(homedir(), '.dsh', 'mcp')
-const configPath = process.argv[2] ?? join(home, 'bridge.json')
+// The plugin passes the config file it wrote, so its directory is the endpoint
+// directory: that is where the install id and the log belong, whatever `DSH_HOME`
+// is set to. Guessing `~/.dsh/mcp` ignored that and looked somewhere the plugin
+// never writes — a second `bridge.json` nobody meant to exist.
+const configPath = process.argv[2] ?? join(homedir(), '.dsh', 'mcp', 'bridge.json')
+const home = dirname(configPath)
 const logFile = join(home, 'bridge.log')
 
 function log(message) {
@@ -82,18 +87,6 @@ const installId = installIdOf()
 
 const localUrl = config.localUrl ?? 'http://127.0.0.1:53083/mcp'
 
-/**
- * The loopback URL for one forwarded request.
- *
- * The Worker forwards the public path, so `/relay/<id>` arrives here as the
- * same path the plugin mounted. `localUrl` supplies the origin and, for a
- * request that carries no path, the whole target.
- */
-function targetFor(path) {
-  if (typeof path !== 'string' || path === '') return new URL(localUrl)
-  return new URL(path, localUrl)
-}
-
 const socketUrl = `${worker.replace(/^https:/, 'wss:')}/${installId}/bridge?token=${encodeURIComponent(config.bridgeToken)}`
 
 let attempts = 0
@@ -117,7 +110,10 @@ async function handle(frame) {
     // one — a request that arrived without a bearer must reach the plugin as an
     // unauthenticated request, so the plugin can refuse it.
     const headers = selectForwardHeaders(frame.headers ?? {})
-    const target = targetFor(frame.path)
+    // Only a path on the configured origin is accepted: a relay is a third
+    // party, and an absolute URL in a frame would make this an open proxy for
+    // every loopback and LAN service this machine can reach.
+    const target = relayTarget(frame.path, localUrl)
     const response = await fetch(target, {
       method: frame.method ?? 'POST',
       headers,
@@ -182,7 +178,15 @@ log(`starting: ${worker}/${installId}/bridge -> ${localUrl}`)
 // Single-instance guard: a second bridge would keep replacing this socket on the
 // Worker, so hold a loopback port for the lifetime of the process and step aside
 // when another one already holds it.
+//
+// Whoever holds the port is asked who it is: a bridge answers with its banner, so
+// the supervisor that found the port busy can tell a second copy from some other
+// program instead of assuming the transport is in good hands.
 const guard = createServer()
+guard.on('connection', (socket) => {
+  socket.on('error', () => { /* the prober may hang up before reading */ })
+  socket.end('relay-bridge\n')
+})
 guard.once('error', (error) => {
   if (error.code === 'EADDRINUSE') {
     log('another bridge is already running; exiting')

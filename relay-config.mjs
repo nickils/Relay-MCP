@@ -49,6 +49,17 @@ const TAIL_ALPHABET = 'abcdefghijklmnopqrstuvwxyz0123456789'
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '0:0:0:0:0:0:0:1'])
 
 /**
+ * The relay this plugin publishes through when nothing else is configured.
+ *
+ * One Worker serves every installation — the installation id in the path is what
+ * separates them — so a machine that installs the plugin can publish without
+ * deploying anything: the plugin enrolls itself and uses this origin. Pointing
+ * `publicUrl` at your own deployment overrides it, and `publicUrl: ''` keeps a
+ * profile on loopback only.
+ */
+export const SHARED_RELAY = 'https://mcp.relay-mcp.workers.dev'
+
+/**
  * Check a whole config object and return it in the shape `apply` works with.
  * Throws with a message that names the offending profile: these strings reach a
  * settings form, so they say what to fix rather than what went wrong inside.
@@ -148,6 +159,58 @@ function bridgeOf(value) {
 }
 
 /**
+ * A loopback address as it has to be written inside a URL.
+ *
+ * `::1` is a valid bind address but `http://::1:53090` is not a URL — the
+ * validator accepts the host, and every forwarded call then answered 502
+ * because the endpoint's own address could not be parsed.
+ *
+ * @param {string} host a validated loopback address
+ * @returns {string}
+ */
+export function hostForUrl(host) {
+  return typeof host === 'string' && host.includes(':') ? `[${host}]` : host
+}
+
+/**
+ * Whether a profile offers tools answered by other MCP servers.
+ *
+ * The installation-wide switch decides and a profile's own key overrides it
+ * either way — and a `read-only` profile does not get them by default. Read-only
+ * is a promise that every write is refused, and a connector tool's writes are
+ * its own program's, not the sandbox's: offering one to a read-only profile is
+ * how a "read-only" remote agent writes to somebody's Obsidian vault.
+ *
+ * @param {{ access?: string, mcpTools?: boolean }} profile
+ * @param {{ mcpTools?: boolean }} settings
+ * @returns {boolean}
+ */
+export function effectiveMcpTools(profile, settings) {
+  if (typeof profile?.mcpTools === 'boolean') return profile.mcpTools
+  if (profile?.access === 'read-only') return false
+  return settings?.mcpTools !== false
+}
+
+/**
+ * The addresses this plugin publishes under, and the bridge dials.
+ *
+ * https everywhere, because the relay is handed this installation's own bridge
+ * token over that link. Plain http is allowed for loopback only — that is how a
+ * development relay runs without a certificate — and the bridge accepts exactly
+ * the same set. It used to accept a broader set than the bridge did, so an
+ * `http://` publicUrl enrolled, wrote a `bridge.json` the bridge then refused,
+ * and re-registered a new token on every row start while publishing nothing.
+ *
+ * @param {unknown} value
+ * @returns {boolean}
+ */
+export function isRelayUrl(value) {
+  if (typeof value !== 'string' || value === '') return false
+  if (/^https:\/\//i.test(value)) return true
+  return /^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d{1,5})?(?:[/?#]|$)/i.test(value)
+}
+
+/**
  * The public base a profile's endpoint is published under, such as
  * `https://mcp.example.com`. A profile's own public path is
  * `<publicUrl>/relay/<id>`, which is the path this plugin always mounts, so the
@@ -161,12 +224,18 @@ function bridgeOf(value) {
  * @returns {string}
  */
 function publicUrlOf(value) {
-  if (value === undefined || value === null) return ''
+  // Unset means "use the shared relay this plugin ships for"; an explicit empty
+  // string means "do not publish", which is how a loopback-only row says so.
+  if (value === undefined || value === null) return SHARED_RELAY
   if (typeof value !== 'string') throw new Error('relay-mcp: publicUrl must be a string')
   const trimmed = value.trim().replace(/\/+$/, '')
   if (trimmed === '') return ''
-  if (!/^https?:\/\//i.test(trimmed)) {
-    throw new Error(`relay-mcp: publicUrl must be an http(s) URL, got ${JSON.stringify(value)}`)
+  if (!/^https?:\/\//i.test(trimmed) || !isRelayUrl(trimmed)) {
+    throw new Error(
+      `relay-mcp: publicUrl must be an https:// URL, got ${JSON.stringify(value)} — http:// is accepted only `
+      + 'for a loopback development relay (http://127.0.0.1:8787), because the bridge exchanges its token '
+      + 'over that link',
+    )
   }
   return trimmed
 }
