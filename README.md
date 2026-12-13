@@ -65,11 +65,19 @@ and removes profiles and writes the same list back through the config editor. Us
 page does not show (`exclude`, `turnMode`, `turnIdleMs`, a hand-picked `title`).
 
 `port` is the single loopback port all profiles share. `publicUrl` is the https origin a public relay
-publishes it under: a profile's public endpoint is `<publicUrl>/relay/<id>`. Leave it out and the settings
-page shows the loopback address and says the profile is only reachable on this machine — it never displays
-an address nobody can reach. Bearers are minted on first start and stored `0600`; rotate by editing the
-endpoint file or with **New token** on the settings page (the token is re-read per request, so no restart is
-needed).
+publishes it under. Leave it out and the settings page shows the loopback address and says the profile is
+only reachable on this machine — it never displays an address nobody can reach.
+
+A published profile's address is `<publicUrl>/<installId>/relay/<id>`. The **install id** is a random
+segment minted on first start into `<dsh home>/mcp/relay-install.json`, and it is what makes one public
+relay safe for everybody: profiles are named by their owner, so without it two people with a profile called
+`work` would be asking for the same public path. With it, each installation has its own address space, its
+own bridge socket, and its own tool surface — one installation cannot reach another's, even with the right
+profile name. The id is a routing key, not a secret; the bearer is still the only thing that authorizes a
+call.
+
+Bearers are minted on first start and stored `0600`; rotate by editing the endpoint file or with **New
+token** on the settings page (the token is re-read per request, so no restart is needed).
 
 `access` is the profile's permission preset — the same sandbox-plus-approval bundle the app's own access
 selector sets. `read-only` keeps it to reading, `workspace-write` lets it change files inside `cwd` and asks
@@ -150,8 +158,8 @@ default, because guessing would put somebody's chat in a folder they never chose
 the name (`Work agent` → `work-agent`, and `work-agent-2` if taken) and becomes both the chat's Session id
 and its public path. Saving the profile opens its chat at once, in the workspace you picked.
 
-Each row shows the address to give a remote agent: `<publicUrl>/relay/<id>` when the row is published, the
-loopback address (and a line saying so) when it is not.
+Each row shows the address to give a remote agent: `<publicUrl>/<installId>/relay/<id>` when the row is
+published, the loopback address (and a line saying so) when it is not.
 
 Saving is an ordinary configuration change. The page asks the Host over one fenced route, `/relay/api/<method>`;
 the Host writes the complete profile list through the **config editor**, which keeps the rest of
@@ -161,6 +169,9 @@ and bearer exactly as it does at startup: there is no second, drifting copy of t
 
 Deleting a profile stops its endpoint, **deletes its bearer file** so a stale secret does not outlive it,
 and archives its chat — a chat with an inert composer and nobody behind it is a dead row in the sidebar.
+Creating a profile resumes that arrangement from the other side: a chat of the same name that was archived
+is brought back, and its Session is flushed to disk at once so the sidebar lists it without waiting for the
+first tool call.
 
 The route is gated by the Host's own browser-peer admission (`connection.admit`), the same check the app's
 own API uses. A request that is not an admitted peer is refused, including a local process without the

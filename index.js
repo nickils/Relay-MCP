@@ -35,6 +35,35 @@ const stderr = (message) => process.stderr.write(`relay-mcp: ${message}\n`)
 
 const messageOf = (error) => (error instanceof Error ? error.message : String(error))
 
+/** What a Relay install id looks like: short enough for a path, long enough to be unguessable. */
+const INSTALL_ID = /^[A-Za-z0-9_-]{8,64}$/
+
+/**
+ * The id this installation is published under.
+ *
+ * A public relay serves many installations from one origin, so a profile's
+ * public path needs a segment that belongs to this install: two people calling a
+ * profile "work" must not land on each other's tools. Random and stable, minted
+ * once and kept beside the endpoint files.
+ *
+ * @param {string} dir the Harness `mcp` directory
+ * @returns {string}
+ */
+function ensureInstallId(dir) {
+  const file = join(dir, 'relay-install.json')
+  const existing = readJson(file)
+  if (existing !== undefined && typeof existing.installId === 'string' && INSTALL_ID.test(existing.installId)) {
+    return existing.installId
+  }
+  const installId = randomBytes(12).toString('base64url')
+  writePrivateJson(file, {
+    installId,
+    note: 'This installation’s id inside the public relay URL. Do not share the whole path with anyone '
+      + 'you would not give the profile bearer to; it is a routing key, not a secret.',
+  })
+  return installId
+}
+
 /** Write a JSON file readable only by this user when the platform allows it. */
 function writePrivateJson(file, value) {
   writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 })
@@ -72,6 +101,26 @@ export function apply(ctx, config) {
 
   const endpointDir = join(dshHome(), 'mcp')
   const endpointFile = (id) => join(endpointDir, `relay-${id}.json`)
+
+  // A public relay serves many installations from one origin, so the address a
+  // profile is published under carries this install's own segment. Minted on
+  // first use and kept beside the endpoint files.
+  let installId
+  try {
+    mkdirSync(endpointDir, { recursive: true })
+    installId = ensureInstallId(endpointDir)
+  } catch (error) {
+    // Without it there is no public address to name; the profile still serves on
+    // loopback, which is the part that must never depend on this.
+    stderr(`cannot mint the install id (${messageOf(error)})`)
+  }
+
+  /** The public path of one profile, or '' when this row is not published. */
+  const publicPathFor = (id) => (
+    settings.publicUrl === '' || installId === undefined
+      ? ''
+      : `${settings.publicUrl}/${installId}/relay/${id}`
+  )
 
   /**
    * What each profile is doing right now, keyed by profile id: the settings page
@@ -175,14 +224,15 @@ export function apply(ctx, config) {
   const describe = (id) => {
     const entry = live.get(id)
     const local = `http://${settings.host}:${settings.port}/relay/${id}`
+    const published = publicPathFor(id)
     return {
       sessionId: entry?.sessionId ?? sessionIdFor(id),
       running: entry?.running === true,
       // The address a remote agent is given: the public one when this row is
       // published, the loopback one otherwise.
-      url: settings.publicUrl === '' ? local : `${settings.publicUrl}/relay/${id}`,
+      url: published === '' ? local : published,
       localUrl: local,
-      published: settings.publicUrl !== '',
+      published: published !== '',
       error: entry?.error ?? null,
     }
   }
@@ -298,7 +348,7 @@ export function apply(ctx, config) {
           sessionId: harness.sessionId,
           cwd: profile.cwd,
           url: local,
-          ...(settings.publicUrl === '' ? {} : { publicUrl: `${settings.publicUrl}${path}` }),
+          ...(publicPathFor(profile.id) === '' ? {} : { publicUrl: publicPathFor(profile.id) }),
           token: saved.token,
           turnMode: profile.turnMode ?? true,
           ...(profile.access === undefined ? {} : { access: profile.access }),
@@ -320,6 +370,17 @@ export function apply(ctx, config) {
           stderr(`profile ${profile.id}: cannot open its chat (${entry.error})`)
         }
       }))
+
+      // A created Session is visible in this process, but a backend may defer
+      // materializing it — and a chat that is only in memory is a chat the page
+      // cannot list after a reload. `flush` is the durability barrier: it forces
+      // this plugin's write handles (the profile Sessions, and the title each
+      // just recorded) onto disk.
+      try {
+        await ctx.get('sessionPersistence')?.flush?.()
+      } catch (error) {
+        stderr(`cannot flush the profile chats to disk: ${messageOf(error)}`)
+      }
     })().catch((error) => stderr(`startup failed: ${messageOf(error)}`))
 
     return async () => {
