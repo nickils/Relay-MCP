@@ -38,19 +38,33 @@ persist across restarts. Tools are whatever the profile's preset mounts — noth
     port: 53090
     profiles:
       - id: main
-        cwd: C:\Users\you\.dsh\relay\main
+        name: main                      # what the chat is called in its workspace
+        cwd: C:\Users\you\.dsh\relay\main   # the workspace this profile belongs to — required
+        access: workspace-write         # read-only | workspace-write | danger-full-access
       - id: work
+        name: work agent
         cwd: C:\work\project
+        access: read-only
         exclude: [pwsh]      # optional per-profile removals
         turnMode: true       # record relayed calls in that chat (default)
         turnIdleMs: 60000    # quiet period that ends a recorded burst
 ```
 
+A profile has no default workspace. That chat has to appear somewhere you chose, so `cwd` is a required
+field and an omission is a startup error, not a guess.
+
 Each profile listens on `port + index`. Bearers are minted on first start and stored `0600`; rotate by
 editing the endpoint file (the token is re-read per request, so no restart is needed).
 
+`access` is the profile's permission preset — the same sandbox-plus-approval bundle the app's own access
+selector sets. `read-only` keeps it to reading, `workspace-write` lets it change files inside `cwd` and asks
+you about anything beyond that, `danger-full-access` is unrestricted and never asks. The choice is applied
+to the profile's Session as an ordinary Harness permission change, so it shows up in that chat's own
+controls and survives restarts. Omit it to keep whatever the composition ships with.
+
 `GET /health` on the same port answers without a bearer: tool count, call counters, and the profile's
-Session and open turn. It exists for the loopback operator, which is the only place that port is reachable.
+Session, name, access and open turn. It exists for the loopback operator, which is the only place that
+port is reachable.
 
 `DEFAULT_EXCLUDE` keeps human-in-the-loop and installation-management tools away from a remote agent:
 `ask_user_question`, `present`, `subagent*`, `workflow`, `plugin_manager`, `schedule_*` and friends.
@@ -60,10 +74,15 @@ Session and open turn. It exists for the loopback operator, which is the only pl
 Turn mode records the work, not a conversation. A burst of relayed calls becomes **one Harness turn**:
 
 ```
-turn/start → step/start
+turn/start → user/message ("Turn 4 — main (remote agent)")
+           → step/start
            → [ assistant/message (the request) → tool/call → tool/result … ]
            → step/end → turn/end
 ```
+
+That opening notice is what gives the reader a handle on an otherwise bare tool list: it names the turn and
+says where the work came from. It is recorded as a non-human message (`source.kind: "relay"`,
+`form: "notice"`), so the app renders it as a notice rather than as something you typed.
 
 The chat then shows that turn with the tools that actually ran, their arguments and their output — the
 whole point of routing through `ctx.tools.execute` with log coordinates instead of around it. The turn
@@ -91,6 +110,9 @@ because a dangling announcement is exactly the corruption described above.
 Set `turnMode: false` to keep the chat untouched and run every call silently.
 
 ### In the app
+
+The chat is named after its profile instead of sitting there as "untitled": on first connect the harness
+pins a `session/title` for the Session, which also stops automatic title generation from renaming it later.
 
 The browser half (`client.js`) registers one `conversation.composer` chain entry for `relay-*` Sessions,
 so opening a Relay chat shows a card where the composer would be: the other end of this chat is a remote

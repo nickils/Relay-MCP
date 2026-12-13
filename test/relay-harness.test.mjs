@@ -86,7 +86,7 @@ describe('createProfileHarness', () => {
     await profile.listTools()
     assert.equal(attempts, 3)
     assert.equal(state.creates.length, 0)
-    assert.deepEqual(profile.stats(), { session: 'relay-main', turn: null })
+    assert.equal(profile.stats().session, 'relay-main')
   })
 
   it('reports why a profile could not connect instead of serving zero tools in silence', async () => {
@@ -164,6 +164,18 @@ function turnStub({ boundary = { openTurnStartSeq: null, lastTurn: 0 } } = {}) {
       getAll: () => [{ name: 'pwsh', description: 'Run a command' }],
       async execute(input) { state.executes.push(input); return { results: [{ result: { isError: false, result: 'ran' } }] } },
     },
+    sessionTitle: {
+      get: () => state.titleSnapshot,
+      rename: (_session, title) => {
+        state.renames = (state.renames ?? 0) + 1
+        state.titleSnapshot = { title }
+        return { title }
+      },
+    },
+    permissionPresets: {
+      current: () => state.access ?? 'workspace-write',
+      set: (_session, name) => { state.access = name; state.accessSets = (state.accessSets ?? 0) + 1 },
+    },
   }
   return { ctx, state, agent }
 }
@@ -176,10 +188,26 @@ describe('turn mode', () => {
     const profile = createProfileHarness(ctx, { profileId: 'main', cwd: 'C:\\work\\main', turnIdleMs: 10_000 })
     await profile.callTool('pwsh', { command: 'echo hi' }, undefined)
 
-    assert.deepEqual(types(state), ['turn/start', 'step/start', 'assistant/message'])
+    assert.deepEqual(types(state), ['turn/start', 'user/message', 'step/start', 'assistant/message'])
     assert.deepEqual(state.appended[0].data, { turn: 1 })
-    assert.deepEqual(state.appended[1].data, { turn: 1, step: 1 })
+    assert.deepEqual(state.appended[2].data, { turn: 1, step: 1 })
     assert.deepEqual(state.executes[0].log, { turn: 1, step: 1 })
+    profile.close()
+  })
+
+  it('names each turn in the transcript instead of leaving a bare tool list', async () => {
+    const { ctx, state } = turnStub()
+    const profile = createProfileHarness(ctx, { profileId: 'main', cwd: 'C:\\work\\main', title: 'Work agent', turnIdleMs: 10_000 })
+    await profile.callTool('pwsh', { command: 'echo hi' }, undefined)
+
+    const notice = state.appended[1]
+    assert.equal(notice.type, 'user/message')
+    assert.equal(notice.data.role, 'user')
+    assert.equal(notice.data.source.kind, 'relay')
+    assert.equal(notice.data.source.form, 'notice')
+    assert.equal(notice.data.source.summary, 'Turn 1 — Work agent (remote agent)')
+    assert.deepEqual(notice.data.content, [{ type: 'text', text: 'Turn 1 — Work agent (remote agent)' }])
+    assert.equal(notice.opts.surfaceOp, 'append')
     profile.close()
   })
 
@@ -188,7 +216,7 @@ describe('turn mode', () => {
     const profile = createProfileHarness(ctx, { profileId: 'main', cwd: 'C:\\work\\main', turnIdleMs: 10_000 })
     await profile.callTool('pwsh', { command: 'echo hi' }, undefined)
 
-    const announced = state.appended[2].data
+    const announced = state.appended[3].data
     const call = state.executes[0].calls[0]
     assert.equal(announced.turn, 1)
     assert.equal(announced.step, 1)
@@ -196,7 +224,7 @@ describe('turn mode', () => {
     assert.deepEqual(announced.message.source, { kind: 'model', provider: 'relay', model: 'remote-agent' })
     assert.deepEqual(announced.message.content, [{ type: 'tool-call', id: call.id, name: 'pwsh', arguments: call.arguments }])
     assert.deepEqual(announced.stream, [])
-    assert.equal(state.appended[2].opts.surfaceOp, 'append')
+    assert.equal(state.appended[3].opts.surfaceOp, 'append')
     profile.close()
   })
 
@@ -205,7 +233,7 @@ describe('turn mode', () => {
     const profile = createProfileHarness(ctx, { profileId: 'main', cwd: 'C:\\work\\main', turnIdleMs: 10_000 })
     await profile.callTool('pwsh', { command: 'one', description: 'd' }, undefined)
     await profile.callTool('pwsh', { command: 'two', description: 'd' }, undefined)
-    assert.deepEqual(types(state), ['turn/start', 'step/start', 'assistant/message', 'assistant/message'])
+    assert.deepEqual(types(state), ['turn/start', 'user/message', 'step/start', 'assistant/message', 'assistant/message'])
     assert.deepEqual(state.executes.map((run) => run.log), [{ turn: 1, step: 1 }, { turn: 1, step: 1 }])
     const ids = state.appended.filter((event) => event.type === 'assistant/message')
       .map((event) => event.data.message.content[0].id)
@@ -218,8 +246,8 @@ describe('turn mode', () => {
     const profile = createProfileHarness(ctx, { profileId: 'main', cwd: 'C:\\work\\main', turnIdleMs: 5 })
     await profile.callTool('pwsh', { command: 'echo hi' }, undefined)
     await new Promise((resolve) => setTimeout(resolve, 40))
-    assert.deepEqual(types(state), ['turn/start', 'step/start', 'assistant/message', 'step/end', 'turn/end'])
-    assert.deepEqual(state.appended[4].data, { turn: 1, reason: { kind: 'completed' } })
+    assert.deepEqual(types(state), ['turn/start', 'user/message', 'step/start', 'assistant/message', 'step/end', 'turn/end'])
+    assert.deepEqual(state.appended[5].data, { turn: 1, reason: { kind: 'completed' } })
     assert.equal(profile.stats().turn, null)
   })
 
@@ -246,6 +274,41 @@ describe('turn mode', () => {
     await profile.callTool('pwsh', { command: 'echo hi' }, undefined)
     assert.deepEqual(types(state), [])
     assert.equal(state.executes[0].log, undefined)
+  })
+
+  it('names the chat after the profile, once', async () => {
+    const { ctx, state } = turnStub()
+    const profile = createProfileHarness(ctx, { profileId: 'main', cwd: 'C:\\work\\main', title: 'Relay main' })
+    await profile.callTool('pwsh', { command: 'echo hi' }, undefined)
+    await profile.listTools()
+    await profile.callTool('pwsh', { command: 'echo again' }, undefined)
+    assert.equal(state.renames, 1, 'the title is pinned once, not on every call')
+    assert.equal(state.titleSnapshot.title, 'Relay main')
+  })
+
+  it('falls back to the profile id when no title is configured', async () => {
+    const { ctx, state } = turnStub()
+    const profile = createProfileHarness(ctx, { profileId: 'work', cwd: 'C:\\work\\main' })
+    await profile.listTools()
+    assert.equal(state.titleSnapshot.title, 'work')
+  })
+
+  it('puts the profile under the access level it was configured with', async () => {
+    const { ctx, state } = turnStub()
+    state.access = 'workspace-write'
+    const profile = createProfileHarness(ctx, { profileId: 'main', cwd: 'C:\\work\\main', access: 'danger-full-access' })
+    await profile.listTools()
+    assert.equal(state.accessSets, 1)
+    assert.equal(state.access, 'danger-full-access')
+    assert.equal(profile.stats().access, 'danger-full-access')
+  })
+
+  it('leaves an access level that already matches alone', async () => {
+    const { ctx, state } = turnStub()
+    state.access = 'read-only'
+    const profile = createProfileHarness(ctx, { profileId: 'main', cwd: 'C:\\work\\main', access: 'read-only' })
+    await profile.listTools()
+    assert.equal(state.accessSets, undefined, 're-applying would append the same change again')
   })
 
   it('still runs the call when recording fails', async () => {

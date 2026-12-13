@@ -4,6 +4,15 @@
 # <dsh home>/mcp/relay-<id>.json.
 #
 # Per profile:
+#   cwd          the workspace this profile belongs to — required, and there is
+#                no default: a profile's chat lands in that workspace
+#   name         what the profile is called; its chat is named this instead of
+#                staying "untitled"
+#   title        overrides the chat name when it should differ from `name`
+#   access       permission preset the profile runs under, chosen from what this
+#                Harness offers: read-only, workspace-write, danger-full-access
+#                (plus auto when the Auto review integration is live). Omitted
+#                keeps the composed default.
 #   exclude      tool names this profile never offers (defaults to the human and
 #                installation-managing tools)
 #   turnMode     record relayed calls into the profile's chat as one turn per
@@ -16,4 +25,6 @@
         port: 53090
         profiles:
           - id: main
+            name: main
             cwd: !!js dshHomePath('relay', 'main')
+            access: workspace-write

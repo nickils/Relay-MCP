@@ -85,6 +85,8 @@ export const DEFAULT_EXCLUDE = [
  * @param {boolean} [options.verbose] log lifecycle decisions
  * @param {boolean} [options.turnMode] record calls into the profile chat; defaults to true
  * @param {number} [options.turnIdleMs] quiet period that ends a recorded burst
+ * @param {string} [options.title] name this chat shows in its workspace; defaults to the profile id
+ * @param {string} [options.access] permission preset the profile runs under
  */
 export function createProfileHarness(ctx, options) {
   const {
@@ -94,6 +96,8 @@ export function createProfileHarness(ctx, options) {
     verbose = false,
     turnMode = true,
     turnIdleMs = DEFAULT_TURN_IDLE_MS,
+    title = profileId,
+    access,
   } = options
   const sessionId = sessionIdFor(profileId)
   const excluded = new Set(exclude)
@@ -105,6 +109,8 @@ export function createProfileHarness(ctx, options) {
   let live
   /** Last reason the profile could not resolve its Session, kept for `/health`. */
   let failure
+  /** Identity (title, access) is settled once per Host process, not on every call. */
+  let identified = false
   /**
    * The burst currently being recorded into the Session log:
    * `{ agent, turn, step, timer }`, or undefined while nothing is running.
@@ -129,7 +135,13 @@ export function createProfileHarness(ctx, options) {
         if (attempt > 0) await delay(RESOLVE_RETRY_MS)
 
         const existing = ctx.agents.get(sessionId)
-        if (existing) { live = existing; failure = undefined; log('attached to the live Agent'); return existing }
+        if (existing) {
+          live = existing
+          failure = undefined
+          log('attached to the live Agent')
+          establish(live)
+          return existing
+        }
 
         // A persisted Session from an earlier run is resumed so the profile keeps
         // its history and workspace instead of starting over. `resume` takes an
@@ -142,6 +154,7 @@ export function createProfileHarness(ctx, options) {
           live = handle.agent ?? handle
           failure = undefined
           log('resumed the persisted Session')
+          establish(live)
           return live
         } catch (error) {
           const message = messageOf(error)
@@ -162,6 +175,7 @@ export function createProfileHarness(ctx, options) {
         live = handle.agent ?? handle
         failure = undefined
         log(`created Session ${sessionId} in ${cwd}`)
+        establish(live)
         return live
       } catch (error) {
         // Report both halves: a resume failure followed by "already exists" is
@@ -180,6 +194,83 @@ export function createProfileHarness(ctx, options) {
       return resolved?.id
     } catch {
       return undefined
+    }
+  }
+
+  /**
+   * Settle the profile's visible identity once: the name its chat shows in the
+   * workspace, and the access it runs under. Both are ordinary Harness facts —
+   * a pinned title and a permission preset — recorded in the Session log like
+   * any other change, so they survive restarts and are visible to the app.
+   */
+  function establish(agent) {
+    if (identified) return
+    identified = true
+    // Identity is a nicety, not a precondition: a Host that does not compose
+    // these services must still get its endpoint.
+    try { nameChat(agent) } catch (error) { log(`cannot name the chat (${messageOf(error)})`) }
+    try { applyAccess(agent) } catch (error) { log(`cannot apply access (${messageOf(error)})`) }
+  }
+
+  /**
+   * Read one optional Host service without declaring a hard injection: a
+   * profile that composes no title or permission service still serves tools.
+   */
+  function service(name) {
+    try {
+      const resolved = typeof ctx.get === 'function' ? ctx.get(name) : undefined
+      if (resolved !== undefined && resolved !== null) return resolved
+    } catch {
+      /* not registered under that name */
+    }
+    try {
+      return ctx[name]
+    } catch {
+      return undefined
+    }
+  }
+
+  /** Name the chat after its profile, so the workspace lists a name, not "untitled". */
+  function nameChat(agent) {
+    const titles = service('sessionTitle')
+    if (typeof titles?.rename !== 'function') {
+      log('no session title service; the chat keeps its automatic name')
+      return
+    }
+    try {
+      const current = titles.get?.(agent.session)?.title
+      if (current === title) return
+      titles.rename(agent.session, title)
+      log(`named the chat "${title}"`)
+    } catch (error) {
+      log(`cannot name the chat (${messageOf(error)})`)
+    }
+  }
+
+  /** Put the profile under the access level its config asks for. */
+  function applyAccess(agent) {
+    if (typeof access !== 'string' || access === '') return
+    const presets = service('permissionPresets')
+    if (typeof presets?.set !== 'function') {
+      log('no permission preset service; access stays as composed')
+      return
+    }
+    try {
+      if (presets.current?.(agent.session) === access) return
+      presets.set(agent.session, access)
+      log(`access set to "${access}"`)
+    } catch (error) {
+      log(`cannot set access "${access}" (${messageOf(error)}); it keeps the composed default`)
+    }
+  }
+
+  /** The access level in force for this profile, for `/health`. */
+  function currentAccess() {
+    if (live === undefined) return access
+    try {
+      return service('permissionPresets')?.current?.(live.session) ?? access
+    } catch {
+      return access
     }
   }
 
@@ -328,6 +419,14 @@ export function createProfileHarness(ctx, options) {
       const turn = Number(boundary?.lastTurn ?? 0) + 1
       const step = 1
       record(agent, 'turn/start', { turn })
+      // The turn opens with a notice naming it: the remote agent is not a human
+      // prompt, and a bare tool list gives the reader nothing to orient by.
+      record(agent, 'user/message', {
+        id: `relay-turn-${turn}`,
+        role: 'user',
+        source: { kind: 'relay', form: 'notice', summary: noticeFor(turn) },
+        content: [{ type: 'text', text: noticeFor(turn) }],
+      }, { surfaceOp: 'append' })
       record(agent, 'step/start', { turn, step })
       burst = { agent, turn, step, timer: undefined }
       scheduleIdleClose()
@@ -379,6 +478,9 @@ export function createProfileHarness(ctx, options) {
 
   const messageOf = (error) => (error instanceof Error ? error.message : String(error))
 
+  /** One line that names a recorded turn and where it came from. */
+  const noticeFor = (turn) => `Turn ${turn} — ${title} (remote agent)`
+
   return {
     profileId,
     sessionId,
@@ -391,6 +493,8 @@ export function createProfileHarness(ctx, options) {
     /** Small, safe snapshot for the endpoint's health route. */
     stats: () => ({
       session: live === undefined ? 'not connected' : sessionId,
+      title,
+      access: currentAccess(),
       ...(failure === undefined ? {} : { error: failure }),
       ...(burst === undefined ? { turn: null } : { turn: { number: burst.turn, step: burst.step } }),
     }),

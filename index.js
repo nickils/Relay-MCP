@@ -53,7 +53,21 @@ function validate(config) {
     if (seen.has(profile.id)) throw new Error(`relay-mcp: duplicate profile id ${profile.id}`)
     seen.add(profile.id)
     if (typeof profile.cwd !== 'string' || !isAbsolute(profile.cwd)) {
-      throw new Error(`relay-mcp: profile ${profile.id} needs an absolute cwd, got ${JSON.stringify(profile.cwd)}`)
+      // A profile is a chat inside a workspace; there is no sensible default,
+      // and guessing one would put somebody's work in a folder they never chose.
+      throw new Error(
+        `relay-mcp: profile ${profile.id} must name the workspace it belongs to — set cwd to that workspace's `
+        + `absolute directory, got ${JSON.stringify(profile.cwd)}`,
+      )
+    }
+    if (profile.name !== undefined && (typeof profile.name !== 'string' || profile.name.trim() === '')) {
+      throw new Error(`relay-mcp: profile ${profile.id} has an empty name`)
+    }
+    if (profile.title !== undefined && (typeof profile.title !== 'string' || profile.title.trim() === '')) {
+      throw new Error(`relay-mcp: profile ${profile.id} has an empty title`)
+    }
+    if (profile.access !== undefined && (typeof profile.access !== 'string' || profile.access.trim() === '')) {
+      throw new Error(`relay-mcp: profile ${profile.id} has an empty access preset`)
     }
   }
   return { port, profiles, host: config.host ?? '127.0.0.1' }
@@ -63,7 +77,10 @@ const stderr = (message) => process.stderr.write(`relay-mcp: ${message}\n`)
 
 /**
  * @param {import('@deepseek-ai/cordis').Context} ctx
- * @param {{ port?: number, host?: string, profiles?: Array<{id: string, cwd: string, exclude?: string[], turnMode?: boolean, turnIdleMs?: number}> }} config
+ * @param {{ port?: number, host?: string, profiles?: Array<{
+ *   id: string, cwd: string, name?: string, title?: string, access?: string,
+ *   exclude?: string[], turnMode?: boolean, turnIdleMs?: number,
+ * }> }} config
  */
 export function apply(ctx, config) {
   let settings
@@ -105,9 +122,25 @@ export function apply(ctx, config) {
           ...(profile.exclude === undefined ? {} : { exclude: profile.exclude }),
           turnMode: profile.turnMode ?? true,
           ...(typeof profile.turnIdleMs === 'number' ? { turnIdleMs: profile.turnIdleMs } : {}),
+          title: profile.title ?? profile.name ?? profile.id,
+          ...(profile.access === undefined ? {} : { access: profile.access }),
           verbose: true,
         })
         harnesses.push(harness)
+
+        // An access name this Harness does not offer would silently leave the
+        // composed default in place, so say so once, at startup. The catalog is
+        // only a hint: never let a lookup fail the whole endpoint.
+        if (profile.access !== undefined) {
+          try {
+            const offered = ctx.permissionPresets?.catalog?.()?.options?.map((option) => option.value) ?? []
+            if (offered.length > 0 && !offered.includes(profile.access)) {
+              stderr(`profile ${profile.id}: access "${profile.access}" is not offered here (available: ${offered.join(', ')}); keeping the default`)
+            }
+          } catch (error) {
+            stderr(`profile ${profile.id}: cannot read the permission catalog (${error instanceof Error ? error.message : String(error)})`)
+          }
+        }
 
         const relay = createRelayServer({
           port,
@@ -133,11 +166,13 @@ export function apply(ctx, config) {
 
         writePrivateJson(endpointFile, {
           profileId: profile.id,
+          title: profile.title ?? profile.name ?? profile.id,
           sessionId: harness.sessionId,
           cwd: profile.cwd,
           url: `http://${settings.host}:${port}${path}`,
           token: saved.token,
           turnMode: profile.turnMode ?? true,
+          ...(profile.access === undefined ? {} : { access: profile.access }),
           note: 'Bearer for this Relay profile. Point an HTTPS MCP relay at url, then use this token as the Authorization header.',
         })
         stderr(`profile ${profile.id} serving ${path} on ${settings.host}:${port} (session ${harness.sessionId})`)
