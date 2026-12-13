@@ -354,3 +354,90 @@ describe('turn mode', () => {
     profile.close()
   })
 })
+
+/** A Host stub with a Session whose log starts with `history`, and an optional Workspace. */
+function listingStub({ history = [], workspacePath = 'C:\\DSH' } = {}) {
+  const appended = []
+  const session = {
+    append: (type, data, opts) => {
+      appended.push({ type, data, opts })
+      return { type, data, seq: history.length + appended.length - 1 }
+    },
+    get seq() { return history.length + appended.length },
+    snapshotEvents: () => [...history, ...appended],
+  }
+  const agent = { async runMaintenance(operation) { return operation(new AbortController().signal) }, session }
+  const workspace = workspacePath === null ? undefined : {
+    id: 'ws-1',
+    title: 'DSH',
+    path: workspacePath,
+    sessionIds: [],
+    async attachSession(id) { workspace.sessionIds = [id, ...workspace.sessionIds] },
+  }
+  const state = { appended, workspace, unarchived: [] }
+  const ctx = {
+    get: (name) => (name === 'workspaceRegistry' ? {
+      async resolveByPath(path) { return workspace?.path === path ? workspace : undefined },
+      async unarchiveSession(id) { state.unarchived.push(id) },
+    } : undefined),
+    agents: {
+      get: () => agent,
+      async resume() { return { agent } },
+      async create() { return { agent } },
+      withInitiator: (_agent, operation) => operation(),
+      turnBoundaryOf: () => ({ openTurnStartSeq: null, lastTurn: 0 }),
+    },
+    agentPresets: { async resolve() { return { id: 'standard' } } },
+    tools: { getAll: () => [], async execute() { return { results: [] } } },
+  }
+  return { ctx, state, workspace }
+}
+
+describe('being listed as a chat', () => {
+  it('opens a first, empty turn so the sidebar will list the chat', async () => {
+    const { ctx, state } = listingStub()
+    const profile = createProfileHarness(ctx, { profileId: 'main', cwd: 'C:\\DSH' })
+    await profile.listTools()
+
+    // Blankness clears on the first turn/start; a blank Session is the
+    // provisional row the sidebar only draws while it is the selected chat.
+    assert.deepEqual(types(state), ['turn/start', 'turn/end'])
+    assert.deepEqual(state.appended[0].data, { turn: 1 })
+    assert.deepEqual(state.appended[1].data, { turn: 1, reason: { kind: 'completed' } })
+    assert.equal(state.appended[0].opts, undefined, 'an empty turn carries no step of its own')
+  })
+
+  it('leaves a chat that already has a turn alone', async () => {
+    const { ctx, state } = listingStub({ history: [{ type: 'turn/start', data: { turn: 1 } }] })
+    const profile = createProfileHarness(ctx, { profileId: 'main', cwd: 'C:\\DSH' })
+    await profile.listTools()
+    assert.deepEqual(types(state), [], 'a resumed chat must not gain a second opening turn')
+  })
+
+  it('attaches the chat to the workspace that owns its directory', async () => {
+    const { ctx, state, workspace } = listingStub()
+    const profile = createProfileHarness(ctx, { profileId: 'main', cwd: 'C:\\DSH' })
+    await profile.listTools()
+    await profile.attach()
+
+    assert.deepEqual(workspace.sessionIds, ['relay-main'])
+    assert.deepEqual(state.unarchived, ['relay-main'], 'a re-created profile reuses the archived id')
+  })
+
+  it('does not attach twice', async () => {
+    const { ctx, workspace } = listingStub()
+    const profile = createProfileHarness(ctx, { profileId: 'main', cwd: 'C:\\DSH' })
+    await profile.listTools()
+    await profile.attach()
+    await profile.attach()
+    assert.deepEqual(workspace.sessionIds, ['relay-main'])
+  })
+
+  it('serves the endpoint when no workspace owns the directory', async () => {
+    const { ctx } = listingStub({ workspacePath: null })
+    const profile = createProfileHarness(ctx, { profileId: 'main', cwd: 'C:\\nowhere' })
+    await profile.listTools()
+    // Ungrouped is a real place in the sidebar; a missing Workspace is not a fault.
+    await assert.doesNotReject(() => profile.attach())
+  })
+})

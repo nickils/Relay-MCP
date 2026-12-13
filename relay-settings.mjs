@@ -123,10 +123,6 @@ export function installSettings(hooks) {
         published: live.published === true,
         running: live.running,
         error: live.error,
-        // Whether the chat is actually a thing on disk. A session that exists
-        // only in memory is invisible to a list that reads the store, so this
-        // says "0 B" instead of leaving the page to claim a chat it cannot show.
-        chat: live.chat ?? null,
       }
     }))
     return {

@@ -74,8 +74,6 @@ window.__ModuleLoader__.load({
       serving: 'Serving',
       notServing: 'Not serving',
       notPublishedHint: 'Reachable only on this machine. Set publicUrl in this plugin’s config to publish an address a remote agent can use.',
-      chatWritten: 'chat on disk,',
-      chatNotWritten: 'chat not on disk yet',
       tokenWarning: 'Anyone holding this token can use this profile’s tools on this machine.',
       rotate: 'New token',
     }
@@ -111,8 +109,6 @@ window.__ModuleLoader__.load({
       serving: '服务中',
       notServing: '未服务',
       notPublishedHint: '仅能在本机访问。在此插件配置中设置 publicUrl 以发布远程代理可用的地址。',
-      chatWritten: '会话已保存，',
-      chatNotWritten: '会话尚未保存到磁盘',
       tokenWarning: '任何持有此令牌的人都可以在本机使用此配置的工具。',
       rotate: '新令牌',
     }
@@ -276,10 +272,6 @@ window.__ModuleLoader__.load({
               h('span', { className: 'relay-chip' }, profile.running ? t('serving') : t('notServing')),
             ),
             h('span', { className: 'relay-hint' }, profile.cwd),
-            h('span', { className: 'relay-hint' },
-              profile.chat === null
-                ? `${profile.sessionId} · ${t('chatNotWritten')}`
-                : `${profile.sessionId} · ${t('chatWritten')} ${profile.chat.bytes} B`),
             h('span', { className: 'relay-mono' }, profile.url),
             profile.published ? null : h('span', { className: 'relay-hint' }, t('notPublishedHint')),
             profile.error === null ? null : h('span', { className: 'relay-error' }, profile.error),

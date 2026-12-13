@@ -226,17 +226,6 @@ export function apply(ctx, config) {
     const local = `http://${settings.host}:${settings.port}/relay/${id}`
     const published = publicPathFor(id)
     const sessionId = entry?.sessionId ?? sessionIdFor(id)
-    // The chat's own log, as the store sees it: this is the difference between
-    // "the profile exists" and "there is a chat to show for it".
-    let chat = null
-    try {
-      const snapshot = await ctx.get('sessionPersistence')?.stat?.(sessionId)
-      if (snapshot !== undefined && snapshot !== null) {
-        chat = { bytes: snapshot.sizeBytes ?? 0, events: snapshot.eventCount ?? null }
-      }
-    } catch {
-      /* a Host without session persistence still serves the endpoint */
-    }
     return {
       sessionId,
       running: entry?.running === true,
@@ -246,7 +235,6 @@ export function apply(ctx, config) {
       localUrl: local,
       published: published !== '',
       error: entry?.error ?? null,
-      chat,
     }
   }
 
@@ -313,8 +301,8 @@ export function apply(ctx, config) {
         const path = `/relay/${profile.id}`
         const file = endpointFile(profile.id)
 
-        // The profile's chat lives in its own directory, so the Workspace
-        // registry groups it there and the sidebar shows it like any chat.
+        // The directory has to exist before the chat can join the Workspace that
+        // owns it; whether one does is answered later, by the registry itself.
         mkdirSync(profile.cwd, { recursive: true })
 
         const saved = ensureToken(file)
@@ -414,6 +402,18 @@ export function apply(ctx, config) {
         await ctx.get('sessionPersistence')?.flush?.()
       } catch (error) {
         stderr(`cannot flush the profile chats to disk: ${messageOf(error)}`)
+      }
+
+      // A Session is not yet a chat in the sidebar. Attaching it to the Workspace
+      // that owns its directory is what puts it under a group, and attaching
+      // reads the header back from the store, so it runs after the flush above.
+      for (const { profile, harness, entry } of serving) {
+        if (entry.error !== null) continue
+        try {
+          await harness.attach()
+        } catch (error) {
+          stderr(`profile ${profile.id}: cannot place its chat in the sidebar (${messageOf(error)})`)
+        }
       }
     })().catch((error) => stderr(`startup failed: ${messageOf(error)}`))
 

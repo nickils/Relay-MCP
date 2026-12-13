@@ -27,9 +27,18 @@ Every configured profile becomes **three things**:
 | An endpoint file carrying `{ url, publicUrl, token, sessionId, cwd }` | `<dsh home>/mcp/relay-<profileId>.json` |
 
 The profile's Session is created when the plugin starts and **resumed** afterwards, so its history and
-workspace persist across restarts — and a profile you just created has a chat in the sidebar immediately,
-instead of appearing only after the first remote tool call. Tools are whatever the profile's preset mounts;
-nothing is wrapped or custom-made.
+workspace persist across restarts. Tools are whatever the profile's preset mounts; nothing is wrapped or
+custom-made.
+
+Making that Session a chat you can see takes two steps creation does not do for you, and both are done here:
+
+- **Membership.** A Session is only grouped under a Workspace the registry has been told to account for it
+  in, so the plugin attaches it to the Workspace owning its `cwd` (the same call the app's own new-chat path
+  makes). A `cwd` no Workspace owns leaves the chat under *Ungrouped*, which is a real place, not a failure.
+- **A first turn.** The sidebar refuses to draw a *blank* Session — one whose log has no `turn/start` — because
+  that is exactly what the provisional "new chat" row is. A Relay chat has no prompt to type, so the plugin
+  opens an empty turn at startup. Nothing ran, so it carries no step and no message; its only job is to make
+  the chat a chat.
 
 Every profile is served by **one loopback listener** (one port, one path per profile), so a profile's
 address never moves because another profile was added or removed above it in the list. That path is what a
@@ -170,8 +179,8 @@ and bearer exactly as it does at startup: there is no second, drifting copy of t
 Deleting a profile stops its endpoint, **deletes its bearer file** so a stale secret does not outlive it,
 and archives its chat — a chat with an inert composer and nobody behind it is a dead row in the sidebar.
 Creating a profile resumes that arrangement from the other side: a chat of the same name that was archived
-is brought back, and its Session is flushed to disk at once so the sidebar lists it without waiting for the
-first tool call.
+is brought back, its Session is flushed to disk, and the chat is attached to its Workspace and given its
+first turn — so the sidebar lists it without waiting for the first tool call.
 
 The two directions are kept in sync. Archiving a profile's chat from the sidebar — the one menu action a
 plugin cannot remove — **removes the profile**, because that is what archiving its only chat means. The Host
@@ -179,9 +188,10 @@ listens for `workspace/session-archived`, so it happens at once rather than at t
 forking the chat changes nothing about the profile: the id is minted at creation, so a profile's public
 address is fixed for its lifetime and only a delete retires it.
 
-The route is gated by the Host's own browser-peer admission (`connection.admit`), the same check the app's
-own API uses. A request that is not an admitted peer is refused, including a local process without the
-page's credential, because `reveal` hands back a bearer. The page itself never sees a token until you press
+The route is registered with `auth: 'required'`, so the Host's carrier performs the admission the app's own
+API uses, and the page never handles a credential to call it. A request that is not an admitted peer is
+refused, including a local process without the page's credential, because `reveal` hands back a bearer.
+The page itself never sees a token until you press
 **Show token**, and **New token** mints a replacement that takes effect on the next request.
 
 ## Security model

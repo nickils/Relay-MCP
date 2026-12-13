@@ -1,13 +1,17 @@
 /**
  * Relay MCP — the Harness half.
  *
- * A Relay profile is a real Harness agent+session with a real `cwd`, so it shows
- * up under its workspace like any other chat. This module owns that lifecycle and
- * the tool surface for one profile:
+ * A Relay profile is a real Harness agent+session with a real `cwd`. This module
+ * owns that lifecycle and the tool surface for one profile:
  *
  *   resolveAgent  create the profile's Session on first use, resume it afterwards
+ *   attach        place the chat in its Workspace, with a turn so it is listed
  *   listTools     whatever the registry offers the profile's Agent
  *   callTool      run one call through ctx.tools.execute under that Agent
+ *
+ * Being a Session is not enough to be a chat in the sidebar: a Workspace has to
+ * account for it, and it has to have left the blank state. Neither follows from
+ * creating the Agent, so both are done here.
  *
  * Nothing here invokes a tool implementation, reads messages, or generates model
  * output. Approvals, sandbox, workspace scope and logging stay Harness's.
@@ -210,26 +214,72 @@ export function createProfileHarness(ctx, options) {
     // these services must still get its endpoint.
     try { nameChat(agent) } catch (error) { log(`cannot name the chat (${messageOf(error)})`) }
     try { applyAccess(agent) } catch (error) { log(`cannot apply access (${messageOf(error)})`) }
-    try { unarchiveChat() } catch (error) { log(`cannot unarchive the chat (${messageOf(error)})`) }
+    try { openFirstTurn(agent) } catch (error) { log(`cannot open the chat's first turn (${messageOf(error)})`) }
   }
 
   /**
-   * Put the profile's chat back in the sidebar if it was archived.
+   * Start the chat's first turn, which is what stops it being blank.
    *
-   * Removing a profile archives its chat, and a profile created later derives the
-   * same id from the same name. Without this the session would serve tools while
-   * the sidebar showed nothing, which reads as "the profile I just made did not
-   * appear". Archiving a chat of a *live* profile still removes that profile —
-   * that is the Host plugin's listener, and it runs before this profile could
-   * exist again. Unarchiving an id that was never archived is a no-op.
+   * The sidebar will not list a blank Session. `blank` starts true and clears on
+   * the first `turn/start` in the log; until then a Session is treated as a
+   * provisional "new chat" and is drawn only while it is the selected one. A
+   * Relay chat has no prompt to type, so without this its row would never be
+   * drawn at all: it would sit on disk, fully working, and be invisible.
+   *
+   * The turn is empty by design — no step, no message, no tool call — because
+   * nothing has happened yet. Its only job is to move the Session out of the
+   * state the list refuses to show.
    */
-  function unarchiveChat() {
+  function openFirstTurn(agent) {
+    const session = agent?.session
+    if (typeof session?.snapshotEvents !== 'function') return
+    if (session.snapshotEvents(0).some((event) => event.type === 'turn/start')) return
+    record(agent, 'turn/start', { turn: 1 })
+    record(agent, 'turn/end', { turn: 1, reason: { kind: 'completed' } })
+    log('opened a first, empty turn so the sidebar lists the chat')
+  }
+
+  /**
+   * Give the chat its place in the sidebar: a Workspace membership and an
+   * unarchived log.
+   *
+   * Creating an Agent makes a Session; it does not make it a member of anything.
+   * The Session Controller's own create path calls `attachSession` immediately
+   * afterwards, and the sidebar groups by that membership — the directory in the
+   * header only decides which Workspace a Session *may* join. Without the attach
+   * a Relay chat is a loose row at best and, being blank, usually no row at all.
+   *
+   * Runs after the store has written the Session: attach reads the header back
+   * from persistence to check the cwd, so it cannot run earlier.
+   */
+  async function attachChat() {
     const registry = service('workspaceRegistry')
-    if (typeof registry?.unarchiveSession !== 'function') return
-    const result = registry.unarchiveSession(sessionId)
-    if (result !== null && typeof result === 'object' && typeof result.catch === 'function') {
-      result.catch((error) => log(`cannot unarchive the chat (${messageOf(error)})`))
+    if (typeof registry?.resolveByPath !== 'function') {
+      log('no workspace registry; the chat cannot be placed in the sidebar')
+      return
     }
+    // Removing a profile archives its chat, and a profile created again under
+    // the same name derives the same id, so an archived log is the ordinary
+    // case for a profile that is starting now.
+    try {
+      await registry.unarchiveSession?.(sessionId)
+    } catch (error) {
+      log(`cannot unarchive the chat (${messageOf(error)})`)
+    }
+    let workspace
+    try {
+      workspace = await registry.resolveByPath(cwd)
+    } catch (error) {
+      log(`no workspace owns ${cwd} (${messageOf(error)}); the chat lists under Ungrouped`)
+      return
+    }
+    if (workspace === undefined) {
+      log(`no workspace owns ${cwd}; the chat lists under Ungrouped`)
+      return
+    }
+    if (Array.isArray(workspace.sessionIds) && workspace.sessionIds.includes(sessionId)) return
+    await workspace.attachSession(sessionId)
+    log(`attached the chat to workspace "${workspace.title ?? workspace.id}"`)
   }
 
   /**
@@ -510,6 +560,7 @@ export function createProfileHarness(ctx, options) {
     sessionId,
     cwd,
     resolveAgent,
+    attach: attachChat,
     listTools,
     callTool,
     /** Close an open burst; the Host plugin calls this on unload. */
