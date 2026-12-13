@@ -21,9 +21,12 @@ window.__ModuleLoader__.load({
     /** Session ids this plugin owns; `sessionIdFor` in relay-harness.mjs sets the same prefix. */
     const SESSION_PREFIX = 'relay-'
 
-    /** Shown inside the inert composer: what this chat is, and why typing does nothing. */
-    const REASON = 'Driven by a remote agent — this Relay chat records the tool calls it makes. '
-      + 'Typing here would reach nobody; use the MCP endpoint instead.'
+    /**
+     * Shown inside the inert composer. It is a placeholder, so it must fit on
+     * one line without truncation — the chat title and the recorded turns carry
+     * the rest of the story.
+     */
+    const REASON = 'Driven by a remote agent — typing reaches nobody.'
 
     exports.name = 'relay-mcp-client'
     exports.inject = ['sessions', 'conversation']
