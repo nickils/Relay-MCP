@@ -126,6 +126,21 @@ describe('createProfileHarness', () => {
     assert.deepEqual((await profile.listTools()).map((tool) => tool.name), ['ask_user_question', 'read', 'plugin_manager'])
   })
 
+  it('tells the remote model how to ask, on every tool that can escalate', async () => {
+    const { ctx } = harnessStub()
+    ctx.tools.getAll = () => [
+      { name: 'pwsh', description: 'Run a command', parameters: { type: 'object', properties: { sandbox_permissions: { type: 'string' } } } },
+      { name: 'read', description: 'Read a file', parameters: { type: 'object', properties: {} } },
+    ]
+    const profile = createProfileHarness(ctx, { profileId: 'main', cwd: 'C:\\work\\main' })
+    const tools = await profile.listTools()
+    // The tool's own copy says "retry the command the sandbox just denied"; a silently
+    // refused launch never says it was denied, so the difference is stated here.
+    assert.match(tools[0].description, /^Run a command/)
+    assert.match(tools[0].description, /sandbox_permissions with a justification/)
+    assert.equal(tools[1].description, 'Read a file', 'a tool that cannot escalate keeps its own copy')
+  })
+
   it('executes through the Host pipeline under the profile Agent, without log coordinates', async () => {
     const { ctx, state } = harnessStub()
     const profile = createProfileHarness(ctx, { profileId: 'main', cwd: 'C:\\work\\main' })

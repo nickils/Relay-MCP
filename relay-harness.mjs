@@ -91,6 +91,17 @@ const RESOLVE_RETRY_MS = 300
 const RELAY_PROVIDER = 'relay'
 const RELAY_MODEL = 'remote-agent'
 
+/**
+ * Appended to any tool that can escalate. `sandbox_permissions` is described by
+ * the tool itself as a retry "of the exact command the sandbox just denied",
+ * which presumes the refusal announced itself. A process launch is the case
+ * where it does not.
+ */
+const ESCALATION_NOTE = '\n\nRelayed profile: a sandbox refusal here is not always announced — '
+  + 'a launcher can start, exit on its own and leave an ordinary-looking failure behind. '
+  + 'Passing sandbox_permissions with a justification asks the human for that exact call; '
+  + 'it does not widen the session.'
+
 const delay = (ms) => new Promise((resolve) => {
   const timer = setTimeout(resolve, ms)
   timer.unref?.()
@@ -389,17 +400,33 @@ export function createProfileHarness(ctx, options) {
     }
   }
 
-  /** Tool definitions the registry currently offers this Agent, minus the excluded set. */
+  /**
+   * Tool definitions the registry currently offers this Agent, minus the excluded set.
+   *
+   * A tool that can escalate gets one sentence appended. Its own description says
+   * to use `sandbox_permissions` on "the exact command the sandbox just denied",
+   * which assumes a refusal that says so — and the riskiest refusals here say
+   * nothing: a launcher starts, exits on its own, and leaves an ordinary-looking
+   * failure behind. That is the sentence a remote model reads at the moment it
+   * decides whether to ask, so it is where the difference belongs.
+   */
   async function listTools() {
     const agent = await resolveAgent()
     const definitions = ctx.tools.getAll(agent) ?? []
     return definitions
       .filter((definition) => !excluded.has(definition.name))
-      .map((definition) => ({
-        name: definition.name,
-        ...(definition.description === undefined ? {} : { description: definition.description }),
-        inputSchema: definition.parameters ?? { type: 'object', properties: {} },
-      }))
+      .map((definition) => {
+        const parameters = definition.parameters ?? { type: 'object', properties: {} }
+        const escalates = parameters?.properties?.sandbox_permissions !== undefined
+        const description = definition.description === undefined
+          ? (escalates ? ESCALATION_NOTE : undefined)
+          : (escalates ? `${definition.description}${ESCALATION_NOTE}` : definition.description)
+        return {
+          name: definition.name,
+          ...(description === undefined ? {} : { description }),
+          inputSchema: parameters,
+        }
+      })
   }
 
   /** Execute one call through the Host pipeline under the profile's Agent. */

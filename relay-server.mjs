@@ -75,6 +75,7 @@ export function createRelayServer(options) {
         // reopened its connection — `instructions` are delivered once per
         // handshake, so a client that never re-initializes never sees a change.
         route.handshakes += 1
+        route.lastHandshakeAt = new Date().toISOString()
         return {
           jsonrpc: '2.0', id,
           result: {
@@ -134,6 +135,7 @@ export function createRelayServer(options) {
       const profiles = await Promise.all([...routes.values()].map(async (route) => ({
         path: route.path,
         handshakes: route.handshakes,
+        lastHandshakeAt: route.lastHandshakeAt ?? null,
         calls: route.calls,
         inFlight: route.inFlight,
         tools: (await route.bridge.listTools().catch(() => [])).length,
@@ -239,6 +241,7 @@ function normalizeRoutes(options) {
       calls: 0,
       inFlight: 0,
       handshakes: 0,
+      lastHandshakeAt: null,
     })
   }
   if (routes.size === 0) throw new Error('createRelayServer needs at least one route')
