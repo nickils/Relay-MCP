@@ -7,6 +7,41 @@ your Harness acts.
 Not a chat bridge and not a model. No prompt ever runs on this side, and no model turn is generated here:
 the remote agent is the only one thinking.
 
+## Install
+
+Requires **DeepSeek Harness 0.3.0-rc.1** or newer in that line, and Node.js 20.3+. There is no build
+step and there are no runtime dependencies.
+
+```bash
+# 1. Make the package resolvable from the profile that will run it.
+cd ~/.dsh/profiles/<profile>
+pnpm add github:nickils/Relay-MCP        # or: pnpm add link:/path/to/Relay-MCP
+
+# 2. List it as a bundle (this is what applies the plugin's own cordis.patch.yml).
+#    Edit package.json and add "relay-mcp" to dsh.profile.bundles.
+
+# 3. Restart the Harness.
+```
+
+Then open **Settings → Relay MCP**. Creating a profile there writes the config row for you; the same
+row can be written by hand in the profile's `cordis.patch.yml` (an absolute `cwd` is required):
+
+```yaml
+- id: relay-mcp
+  name: relay-mcp
+  config:
+    port: 53090
+    profiles:
+      - id: main
+        name: main
+        cwd: C:\Users\you\.dsh\relay\main
+```
+
+Reaching an agent **off this machine** needs a public transport, because the endpoint binds loopback
+only: deploy the included Cloudflare Worker and run the bridge — see [cloudflare/README.md](cloudflare/README.md).
+The plugin prints the address to give the remote agent in Settings; without a transport, the address is
+`http://127.0.0.1:53090/relay/<id>`, which only that machine can use.
+
 ## How it works
 
 ```
@@ -232,7 +267,7 @@ limits come from the Host rather than from this plugin:
 
 Working: bearer-gated endpoint, profile Sessions with resume, turn mode, a composer that is closed for
 Relay chats, per-profile access with the escalation ladder stated to the remote agent, profile
-management from Settings, one public path per profile, per-profile exclusions, 73 tests.
+management from Settings, one public path per profile, per-profile exclusions, 74 tests.
 
 Not built yet: the model-picker marker, and removing Archive / Fork / Rename from a Relay chat's sidebar
 menu — those are built-in `ui-workspace` contributions a plugin cannot take away.
@@ -240,7 +275,19 @@ menu — those are built-in `ui-workspace` contributions a plugin cannot take aw
 ## Development
 
 ```powershell
-node --test test/*.test.mjs     # 66 tests, no runtime dependencies
+npm test                       # node --test, no runtime dependencies
 ```
 
-Install into a profile as a local bundle (Plugins → Add plugin, or the plugin manager with this path).
+Two tools inspect a persisted Session log, which is where a Relay chat's own record lives:
+
+```powershell
+node tools/dump-session.mjs <session.v4.jsonl.zstd>            # one line per event
+node tools/show-events.mjs <session.v4.jsonl.zstd> 120 140 800  # full bodies for a seq range
+```
+
+`docs/harness-contract.md` lists every Host API this plugin calls and why, so a Harness upgrade can be
+checked against it instead of against guesswork.
+
+## License
+
+[MIT](LICENSE).

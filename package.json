@@ -1,10 +1,28 @@
 {
   "name": "relay-mcp",
-  "version": "0.2.0",
-  "private": true,
-  "description": "Relay a DeepSeek Harness profile's tools to any MCP agent, over a bearer-gated endpoint",
+  "version": "1.0.0",
+  "description": "Expose a DeepSeek Harness profile's tools over MCP, behind a per-profile bearer",
   "type": "module",
   "main": "./index.js",
+  "license": "MIT",
+  "author": "nickils",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/nickils/Relay-MCP.git"
+  },
+  "homepage": "https://github.com/nickils/Relay-MCP#readme",
+  "bugs": {
+    "url": "https://github.com/nickils/Relay-MCP/issues"
+  },
+  "keywords": [
+    "dsh",
+    "deepseek-harness",
+    "mcp",
+    "model-context-protocol",
+    "cordis-plugin",
+    "agent",
+    "remote"
+  ],
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
@@ -22,7 +40,9 @@
     "relay-config.mjs",
     "relay-settings.mjs",
     "cordis.patch.yml",
-    "README.md"
+    "docs/",
+    "README.md",
+    "LICENSE"
   ],
   "dsh": {
     "bundle": {

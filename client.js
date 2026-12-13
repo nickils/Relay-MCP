@@ -115,42 +115,49 @@ window.__ModuleLoader__.load({
 
     /** Styles are rendered as part of the tree, so unmounting takes them with it. */
     const CSS = `
-/* Page frame copied from the General page: 18px title, 13px group headings,
-   and one card per group whose rows are separated by hairline dividers. */
+/* Page frame taken from the General page: 28px between groups, an 18px title, 13px group
+   headings, one card per group and a hairline divider between its rows. */
 .relay-page { display:flex; flex-direction:column; gap:28px; width:100%; min-width:0; padding:8px 0; color:var(--dsw-alias-label-primary); font-size:14px; line-height:22px; }
-.relay-title { margin:0 0 -4px; font-size:18px; line-height:28px; font-weight:500; }
-.relay-lead { margin:-14px 0 0; color:var(--dsw-alias-label-secondary); font-size:13px; line-height:20px; max-width:66ch; }
+/* Title and lead are one block whose foot collapses 4px — the General page's own trick for
+   keeping 24px between the title and the first group. */
+.relay-head { display:flex; flex-direction:column; gap:8px; margin-bottom:-4px; }
+.relay-title { margin:0; font-size:18px; line-height:28px; font-weight:500; }
+.relay-lead { margin:0; color:var(--dsw-alias-label-secondary); font-size:13px; line-height:20px; max-width:66ch; }
 .relay-group { display:flex; flex-direction:column; gap:10px; min-width:0; }
 .relay-group-title { margin:0; font-size:13px; line-height:22px; font-weight:500; color:var(--dsw-alias-label-primary); }
 .relay-card { min-width:0; padding:0 16px; border:0.5px solid var(--dsw-alias-settings-card-stroke, var(--dsw-alias-border-l1)); border-radius:var(--dsw-radius-xl, 12px); background:var(--dsw-alias-settings-card-fill, var(--dsw-alias-bg-layer-1)); }
-.relay-row { display:flex; gap:16px; align-items:center; justify-content:space-between; padding:16px 0; border-bottom:0.5px solid var(--dsw-alias-border-l2); overflow-wrap:anywhere; }
+.relay-row { display:flex; gap:24px; align-items:center; justify-content:space-between; padding:16px 0; border-bottom:0.5px solid var(--dsw-alias-border-l2); overflow-wrap:anywhere; }
 .relay-row:last-child { border-bottom:none; }
 .relay-row-stacked { flex-direction:column; align-items:stretch; gap:10px; }
-.relay-stack { display:flex; flex-direction:column; gap:2px; min-width:0; }
-.relay-label { display:flex; flex-direction:column; gap:2px; min-width:0; }
+.relay-label { display:flex; flex-direction:column; gap:2px; min-width:0; flex:1 1 auto; }
 .relay-hint { color:var(--dsw-alias-label-secondary); font-size:12px; line-height:18px; }
 .relay-name { display:flex; align-items:center; gap:8px; flex-wrap:wrap; font-weight:500; }
 .relay-dot { width:8px; height:8px; border-radius:50%; background:var(--dsw-alias-state-idle-primary); flex:none; }
 .relay-dot[data-state='on'] { background:var(--dsw-alias-state-success-primary); }
 .relay-dot[data-state='error'] { background:var(--dsw-alias-state-error-primary); }
-.relay-chip { font-size:11px; line-height:16px; padding:1px 8px; border-radius:999px; border:0.5px solid var(--dsw-alias-border-l2); color:var(--dsw-alias-label-secondary); font-weight:400; }
+.relay-chip { display:inline-flex; align-items:center; height:20px; padding:0 8px; font-size:11px; line-height:1; border-radius:999px; border:0.5px solid var(--dsw-alias-border-l2); color:var(--dsw-alias-label-secondary); font-weight:400; box-sizing:border-box; }
 .relay-mono { font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:12px; line-height:18px; color:var(--dsw-alias-label-secondary); word-break:break-all; }
 .relay-error { color:var(--dsw-alias-state-error-primary); font-size:13px; line-height:20px; margin:0; }
 .relay-notice { color:var(--dsw-alias-state-success-primary); font-size:13px; line-height:20px; margin:0; }
 .relay-warn { color:var(--dsw-alias-state-warn-primary); font-size:13px; line-height:20px; margin:0; max-width:66ch; }
-.relay-actions { display:flex; gap:8px; flex-wrap:wrap; align-items:center; flex:none; }
-.relay-button { font:inherit; font-size:13px; line-height:20px; padding:5px 12px; border-radius:var(--dsw-radius-m, 8px); border:0.5px solid var(--dsw-alias-border-l2); background:transparent; color:var(--dsw-alias-label-primary); cursor:pointer; white-space:nowrap; }
-.relay-button:hover:not(:disabled) { background:var(--dsw-alias-bg-layer-2); }
+/* Pushed to the trailing edge on its own, so a row with only a button still puts
+   that button where every other row's actions are. */
+.relay-actions { display:flex; gap:8px; flex-wrap:wrap; align-items:center; flex:none; margin-left:auto; }
+/* Every control is 36px: the height the rest of the settings window uses, so a Relay row
+   lines up with the rows above and below it rather than sitting a few pixels short. */
+.relay-button { display:inline-flex; align-items:center; justify-content:center; height:36px; padding:0 14px; font:inherit; font-size:13px; line-height:20px; border-radius:var(--dsw-radius-md, 8px); border:0.5px solid var(--dsw-alias-border-l2); background:transparent; color:var(--dsw-alias-label-primary); cursor:pointer; white-space:nowrap; box-sizing:border-box; }
+.relay-button:hover:not(:disabled) { background:var(--dsw-alias-interactive-bg-hover); }
 .relay-button:disabled { opacity:.45; cursor:default; }
 .relay-button:focus-visible { outline:2px solid var(--dsw-alias-brand-primary); outline-offset:1px; }
 .relay-button[data-variant='primary'] { background:var(--dsw-alias-brand-primary); border-color:var(--dsw-alias-brand-primary); color:var(--dsw-alias-bg-base); }
 .relay-button[data-variant='primary']:hover:not(:disabled) { filter:brightness(1.06); background:var(--dsw-alias-brand-primary); }
 .relay-button[data-variant='danger'] { color:var(--dsw-alias-state-error-primary); border-color:color-mix(in srgb, var(--dsw-alias-state-error-primary) 40%, transparent); }
-.relay-input, .relay-select { font:inherit; font-size:13px; line-height:20px; padding:5px 10px; border-radius:var(--dsw-radius-m, 8px); border:0.5px solid var(--dsw-alias-border-l2); background:var(--dsw-alias-bg-base); color:var(--dsw-alias-label-primary); min-width:0; box-sizing:border-box; }
+.relay-input, .relay-select { height:36px; padding:0 10px; font:inherit; font-size:13px; line-height:20px; border-radius:var(--dsw-radius-md, 8px); border:0.5px solid var(--dsw-alias-border-l2); background:var(--dsw-alias-bg-module-platform); color:var(--dsw-alias-label-primary); min-width:0; box-sizing:border-box; }
 .relay-input:focus, .relay-select:focus { outline:2px solid var(--dsw-alias-brand-primary); outline-offset:-1px; }
 .relay-control { display:flex; gap:8px; align-items:center; flex:0 1 320px; min-width:0; }
+.relay-control-wide { flex:1 1 100%; width:100%; }
 .relay-control > .relay-input, .relay-control > .relay-select { flex:1 1 auto; min-width:0; width:100%; }
-.relay-code { flex:1 1 auto; min-width:0; font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:12px; line-height:18px; padding:6px 10px; border-radius:var(--dsw-radius-m, 8px); background:var(--dsw-alias-bg-layer-2); word-break:break-all; }
+.relay-code { display:flex; align-items:center; flex:1 1 auto; min-width:0; min-height:36px; padding:6px 10px; border-radius:var(--dsw-radius-md, 8px); background:var(--dsw-alias-bg-module-platform); font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:12px; line-height:18px; word-break:break-all; box-sizing:border-box; }
 .relay-empty { margin:0; padding:16px 0; color:var(--dsw-alias-label-secondary); }
 .relay-inline { display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
 @media (max-width:640px) {
@@ -335,7 +342,7 @@ window.__ModuleLoader__.load({
 
       if (token !== null) {
         rows.push(h('div', { className: 'relay-row relay-row-stacked', key: 'token' },
-          h('div', { className: 'relay-control' },
+          h('div', { className: 'relay-control relay-control-wide' },
             h('code', { className: 'relay-code' }, token),
             h('button', {
               type: 'button',
@@ -456,10 +463,12 @@ window.__ModuleLoader__.load({
       if (state === null) {
         return h('section', { className: 'relay-page' },
           h('style', null, CSS),
-          h('h2', { className: 'relay-title' }, t('sectionTitle')),
-          error === null
-            ? h('p', { className: 'relay-lead' }, '…')
-            : h('p', { className: 'relay-error' }, error),
+          h('div', { className: 'relay-head' },
+            h('h2', { className: 'relay-title' }, t('sectionTitle')),
+            error === null
+              ? h('p', { className: 'relay-lead' }, '…')
+              : h('p', { className: 'relay-error' }, error),
+          ),
         )
       }
 
@@ -523,11 +532,13 @@ window.__ModuleLoader__.load({
 
       return h('section', { className: 'relay-page' },
         h('style', null, CSS),
-        h('h2', { className: 'relay-title' }, t('sectionTitle')),
-        h('p', { className: 'relay-lead' }, t('lead')),
+        h('div', { className: 'relay-head' },
+          h('h2', { className: 'relay-title' }, t('sectionTitle')),
+          h('p', { className: 'relay-lead' }, t('lead')),
+        ),
 
-        error === null ? null : h('p', { className: 'relay-error' }, error),
-        notice === null ? null : h('p', { className: 'relay-notice' }, notice),
+        error === null ? null : h('p', { className: 'relay-error', role: 'alert' }, error),
+        notice === null ? null : h('p', { className: 'relay-notice', role: 'status' }, notice),
 
         h('section', { className: 'relay-group' },
           h('h3', { className: 'relay-group-title' }, t('profilesHeading')),
@@ -589,7 +600,9 @@ window.__ModuleLoader__.load({
                 ),
               ),
               h('div', { className: 'relay-row' },
-                h('span', { className: 'relay-hint' }, state.writable ? '' : t('notWritable')),
+                // Render nothing at all when the Host can write: an empty span is
+                // still a flex item, and the button would not sit flush right.
+                state.writable ? null : h('span', { className: 'relay-hint' }, t('notWritable')),
                 h('div', { className: 'relay-actions' },
                   h('button', {
                     type: 'submit',

@@ -1,17 +1,31 @@
-name = "relay-mcp-gateway"
+# Public front door with a reverse bridge: no tunnel, no domain, no origin
+# hostname to re-point after a reboot.
+#
+#   npx wrangler deploy
+#   npx wrangler secret put BRIDGE_TOKEN    # what your machine sends when it dials in
+#   npx wrangler secret put PUBLIC_BEARER   # optional: a second check on every request
+#
+# The bindings below are what cloudflare/worker.js needs; nothing else.
+name = "relay-mcp"
 main = "worker.js"
-compatibility_date = "2026-11-14"
+compatibility_date = "2026-11-15"
 workers_dev = true
+preview_urls = false
 
-[[ratelimits]]
-name = "REGISTRATION_LIMITER"
-namespace_id = "1001" # Pick a unique integer namespace id for this account.
-simple = { limit = 20, period = 60 }
+[observability]
+enabled = true
 
-[[durable_objects.bindings]]
-name = "RELAY_INSTANCES"
-class_name = "RelayInstance"
+# One Durable Object owns the single outbound WebSocket from your machine and
+# correlates each MCP request with its answer.
+[durable_objects]
+bindings = [{ name = "HUB", class_name = "BridgeHub" }]
 
 [[migrations]]
 tag = "v1"
-new_sqlite_classes = ["RelayInstance"]
+new_sqlite_classes = ["BridgeHub"]
+
+[vars]
+MCP_PATH = "/mcp"
+MAX_BODY_BYTES = "8388608"
+# Ceiling for one relayed call; a long-running tool may legitimately need it.
+RELAY_TIMEOUT_MS = "900000"

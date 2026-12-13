@@ -1,27 +1,92 @@
-# Relay MCP central Cloudflare gateway
+# Reverse bridge: a public MCP front door without a tunnel
 
-This is the **publisher-operated, multi-tenant gateway** model. The Worker code is public, but one Relay service owner deploys one Worker. End users do **not** deploy a Worker or share a Cloudflare secret. Each Desktop installation gets an unguessable installation ID, a private bridge credential, and distinct per-profile Bearer tokens. A Durable Object isolates registration, tunnel origin, and token hashes per installation.
+The Relay endpoint binds `127.0.0.1` on purpose, so nothing off the machine can reach it directly. This
+folder is the optional public transport: a Cloudflare Worker that holds **one outbound WebSocket** from
+your machine and forwards client requests through it.
 
-## Cloudflare resources for the single service deployment
+```
+remote agent ──HTTPS──▶ Worker ──▶ Durable Object ──WebSocket──▶ bridge.mjs (your PC)
+                                                                     │ 127.0.0.1:53090/relay/<id>
+                                                                     ▼
+                                                              DeepSeek Harness
+```
 
-`wrangler.toml.example` declares:
+The direction is inverted from a proxy: your machine dials **out**, so nothing has to be publicly
+addressable, no tunnel URL changes after a reboot, and there is no origin hostname to keep in sync. The
+bridge reconnects on its own; the Worker's URL and the client's token never change.
 
-- Durable Object binding `RELAY_INSTANCES` → class `RelayInstance` (SQLite-backed migration).
-- Rate-limit binding `REGISTRATION_LIMITER` to cap anonymous registrations.
+Nothing here is required for a loopback-only setup. Skip it if `http://127.0.0.1:53090/relay/<id>` is
+enough.
 
-Copy the example as `wrangler.toml`, choose a unique rate-limit namespace ID for the Cloudflare account, then deploy with Wrangler from the `cloudflare/` directory. Apply the declared migration. Bind a custom domain or use the Worker `workers.dev` hostname. Do not reuse Kilo's Worker, KV, or credentials.
+## What is public and who checks what
 
-The Worker has **no global bridge secret**. A random per-install bridge secret authenticates subsequent registration/update/unregister calls. It stores only SHA-256 hashes of bridge and profile credentials, plus that install's Quick Tunnel origin. MCP Bearer credentials are verified at the Worker and rechecked by the local Relay Host. The Worker forwards MCP session/protocol headers and does not persist conversation or tool payloads.
+- The Worker is a **messenger, not a gatekeeper**: it relays the request — `Authorization` included — to
+  the bridge, and the Harness endpoint on your PC verifies the bearer itself. That is why rotating a
+  profile token needs no Worker change.
+- `BRIDGE_TOKEN` is the only thing the Worker checks before it will hold a socket. Without it, anyone
+  could open the bridge socket, receive every relayed request, and read the client's bearer out of it.
+  Treat it as the password of the tunnel.
+- `PUBLIC_BEARER` is optional defence in depth: when set, the Worker also rejects clients that do not
+  present it. Leave it unset and the plugin stays the only verifier.
+- Each installation registers under a random **install id**, minted on first start into
+  `<dsh home>/mcp/relay-install.json`, and the Worker keys one Durable Object by it. Profiles are named
+  by their owner, so without that segment two people with a profile called `work` would ask for the same
+  path. The id is a routing key, not a secret.
 
-## Public routes
+## Deploy the Worker
 
-- `GET /health` — gateway health.
-- `POST /v1/instances/{instanceId}/register` — first registration and authenticated updates. Requires `X-Relay-Bridge-Secret`; body has `{ origin, profiles: [{ id, token }] }`. Instance IDs and bridge secrets must be generated cryptographically by the Desktop plugin.
-- `POST /v1/instances/{instanceId}/unregister` — authenticated removal.
-- `POST|GET|DELETE /v1/instances/{instanceId}/mcp/{profileId}` — checks that profile's Bearer token, then forwards to the local tunnel path `/mcp/{profileId}`.
+```bash
+cd cloudflare
+cp wrangler.toml.example wrangler.toml     # then set name/compatibility_date for your account
+npx wrangler deploy
+npx wrangler secret put BRIDGE_TOKEN       # a long random string, e.g. openssl rand -base64 32
+```
 
-Instance IDs must be unguessable (at least 128 random bits; use a UUID or stronger). Each profile token and bridge secret must also be generated with at least 256 bits of randomness. Never embed a shared token/secret in the public plugin package. Profile tokens should be shown once or managed in approved secure storage.
+`wrangler.toml.example` declares the one binding the code needs: the `HUB` Durable Object
+(`BridgeHub`, SQLite-backed) that owns the socket and correlates each request with its answer.
 
-## Important implementation status
+## Run the bridge
 
-A prototype Worker is deployed at `https://relay-mcp-gateway.relay-mcp.workers.dev`; `/health` returned HTTP 200 after deployment. It is **not production-ready**. Automatic Desktop registration, creation/persistence of random installation/profile secrets, starting/stopping `cloudflared`, and showing remote MCP URLs to users are not implemented yet. The current Host bootstrap binds locally and takes static profile config. Do not present this as a finished public service until onboarding, stronger abuse controls, privacy policy, quotas, monitoring, and recovery have been reviewed and tested.
+On the machine running the Harness, next to the plugin:
+
+```bash
+node cloudflare/bridge.mjs
+```
+
+It reads `%USERPROFILE%\.dsh\mcp\bridge.json` (or the path given as the first argument):
+
+```json
+{ "worker": "https://<your-worker>.workers.dev", "bridgeToken": "<BRIDGE_TOKEN>" }
+```
+
+and logs to `<dsh home>/mcp/bridge.log`. The MCP bearer is **not** stored here: the bridge reads the
+endpoint file the plugin publishes, so a token lives in exactly one place.
+
+Keep it running however you keep things running on that machine — a scheduled task, a service, or a
+terminal. It reconnects on its own after a network drop; starting a second copy is harmless, the
+process exits when it cannot hold its guard port.
+
+## Then, in the plugin
+
+Set `publicUrl` to the Worker's origin in the Relay MCP config:
+
+```yaml
+- id: relay-mcp
+  name: relay-mcp
+  config:
+    publicUrl: https://<your-worker>.workers.dev
+    profiles: [...]
+```
+
+The settings page then shows `<publicUrl>/<installId>/relay/<id>` — the address to hand the remote
+agent, with the profile's own bearer as its `Authorization: Bearer` header.
+
+## Limits worth knowing
+
+- **One operator per Worker.** The design assumes you deploy it for yourself (or your team) and keep
+  `BRIDGE_TOKEN` secret. It is not a multi-tenant service: there is no signup, no per-user isolation
+  beyond the install id, and no abuse control.
+- **The Worker sees traffic in the clear** — it terminates TLS and forwards the request. Your bearer and
+  tool payloads pass through it.
+- **One socket.** All profiles of an installation share the bridge connection; a profile's own path is
+  what separates them.

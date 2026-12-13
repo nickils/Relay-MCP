@@ -7,6 +7,7 @@ ref/
 # Nothing secret goes in the repository.
 .env
 .dev.vars
-cloudflare/wrangler.toml
 .wrangler/
+cloudflare/wrangler.toml
+cloudflare/bridge.json
 *.log
