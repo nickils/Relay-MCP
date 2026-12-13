@@ -478,8 +478,12 @@ export function createProfileHarness(ctx, options) {
 
   const messageOf = (error) => (error instanceof Error ? error.message : String(error))
 
-  /** One line that names a recorded turn and where it came from. */
-  const noticeFor = (turn) => `Turn ${turn} — ${title} (remote agent)`
+  /**
+   * One line that names a recorded turn. Short on purpose: the chat already
+   * carries the profile's name in its title, and the row around this notice
+   * adds its own producer label.
+   */
+  const noticeFor = (turn) => `Turn ${turn}`
 
   return {
     profileId,
