@@ -121,7 +121,8 @@ const isContention = (message) => /already exists|already live|in use|locked|bus
 
 /**
  * Tools a remote agent must not reach: the ones that expect a human in this
- * room, or that manage this very installation. Everything else is fair game.
+ * room, that manage this very installation, or that would start work no human
+ * asked for.
  */
 export const DEFAULT_EXCLUDE = [
   'ask_user_question',
@@ -140,7 +141,23 @@ export const DEFAULT_EXCLUDE = [
   'schedule_edit',
   'schedule_list',
   'schedule_view',
+  // A goal keeps the session working across automatic continuation rounds: the
+  // round driver answers `goal/changed` with a fresh user message, so a remote
+  // call would start local model turns on this machine. That is the one thing
+  // this plugin promises never to do, so a remote agent cannot ask for it.
+  'create_goal',
+  'update_goal',
 ]
+
+/**
+ * Tools that are not the Harness's to sandbox.
+ *
+ * An `mcp__` tool is answered by another process the Harness only pipes bytes
+ * to: its file writes, its process launches and its network are that program's,
+ * not the sandbox's. Offering them by default would make "every call is
+ * sandboxed" untrue, so they are opt-in per profile.
+ */
+const MCP_TOOL_PREFIX = 'mcp__'
 
 /**
  * @param {object} ctx Cordis Host context with `agents`, `agentPresets`, `tools`
@@ -164,6 +181,7 @@ export function createProfileHarness(ctx, options) {
     turnIdleMs = DEFAULT_TURN_IDLE_MS,
     title = profileId,
     access,
+    mcpTools = false,
   } = options
   const sessionId = sessionIdFor(profileId)
   const excluded = new Set(exclude)
@@ -421,6 +439,9 @@ export function createProfileHarness(ctx, options) {
     const definitions = ctx.tools.getAll(agent) ?? []
     return definitions
       .filter((definition) => !excluded.has(definition.name))
+      // Another program's tools are another program's sandbox; a profile has to
+      // ask for them by name (`mcpTools: true`) rather than get them for free.
+      .filter((definition) => mcpTools || !definition.name.startsWith(MCP_TOOL_PREFIX))
       .map((definition) => {
         const parameters = definition.parameters ?? { type: 'object', properties: {} }
         const escalates = parameters?.properties?.sandbox_permissions !== undefined
@@ -437,6 +458,12 @@ export function createProfileHarness(ctx, options) {
 
   /** Execute one call through the Host pipeline under the profile's Agent. */
   async function callTool(name, args, signal) {
+    // The listing is not the only gate: a caller that guesses a hidden name must
+    // be refused here too, not merely have it missing from `tools/list`.
+    if (typeof name !== 'string' || name === '') throw new Error('a relayed call needs a tool name')
+    if (excluded.has(name) || (!mcpTools && name.startsWith(MCP_TOOL_PREFIX))) {
+      throw new Error(`tool ${JSON.stringify(name)} is not offered to this Relay profile`)
+    }
     const agent = await resolveAgent()
     return agent.runMaintenance(async (maintenanceSignal) => {
       const operation = signal === undefined ? maintenanceSignal : AbortSignal.any([signal, maintenanceSignal])

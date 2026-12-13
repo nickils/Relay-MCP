@@ -103,6 +103,12 @@ export class BridgeHub {
         headers: { allow: 'POST', 'content-type': 'text/plain; charset=utf-8' },
       })
     }
+    // The plugin authorizes a call with the client's own bearer, so a request
+    // that carries none can never be authorized. Refusing it here means the
+    // front door itself never relays an anonymous call — the fix for the hole
+    // where the bridge used to fill in a profile token.
+    const authorization = (request.headers.get('authorization') ?? '').trim()
+    if (authorization === '') return json(401, { error: 'unauthorized' })
     if (!this.relay.connected) return json(503, { error: 'the local bridge is not connected' })
 
     const max = Number(this.env.MAX_BODY_BYTES ?? 8 * 1024 * 1024)
@@ -209,12 +215,12 @@ async function route(request, env) {
     const { installId, rest } = splitPath(url.pathname)
 
     // Diagnostics without values: which bindings this deployment actually has.
-    // Names and lengths only, never a secret.
+    // Booleans and names only — a token's *length* narrows a guess and was
+    // published on an unauthenticated route, so it is not reported.
     if (url.pathname === '/health') {
       return json(200, {
         hasHub: typeof env.HUB?.idFromName === 'function',
         bridgeTokenBound: typeof env.BRIDGE_TOKEN === 'string' && env.BRIDGE_TOKEN.length > 0,
-        bridgeTokenLength: typeof env.BRIDGE_TOKEN === 'string' ? env.BRIDGE_TOKEN.length : 0,
         bindings: Object.keys(env).sort(),
       })
     }

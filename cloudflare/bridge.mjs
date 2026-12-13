@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Local end of the reverse bridge.
  *
  * Dials *out* to the Worker and holds a WebSocket open. Each frame the Worker
@@ -80,30 +80,7 @@ function installIdOf() {
 
 const installId = installIdOf()
 
-const endpointFile = join(home, 'dsh-mcp-endpoint.json')
 const localUrl = config.localUrl ?? 'http://127.0.0.1:53083/mcp'
-	 
-/**
- * The bearer for one forwarded path, re-read on every use so a rotation needs
- * no restart.
- *
- * The public path names the profile (`/relay/<id>`) or the shared address (`/relay/`), and so does the endpoint
- * file the plugin publishes, so the fallback is resolved per request instead of
- * being pinned to one profile in this config. A missing file is not fatal: the
- * request goes on without a fallback credential and the endpoint answers 401,
- * which is a better answer than a 502 from here.
- */
-function localToken(path) {
-  const profile = /^\/relay\/([A-Za-z0-9_-]+)$/.exec(typeof path === 'string' ? path : '')
-  const file = profile !== null
-    ? join(home, `relay-${profile[1]}.json`)
-    : (typeof config.tokenFile === 'string' && config.tokenFile !== '' ? config.tokenFile : endpointFile)
-  try {
-    return readJson(file, 'the endpoint file').token
-  } catch {
-    return ''
-  }
-}
 
 /**
  * The loopback URL for one forwarded request.
@@ -135,11 +112,11 @@ function scheduleReconnect(reason) {
 async function handle(frame) {
   const started = Date.now()
   try {
-    // The client's Authorization is forwarded unchanged: the Harness endpoint
-    // verifies it, so this process never decides who may call, and the Worker
-    // holds no client credential. The endpoint file's token is only a fallback
-    // for a request that arrived without one.
-    const headers = selectForwardHeaders(frame.headers ?? {}, localToken(frame.path))
+    // The client's Authorization is forwarded unchanged and is the only
+    // credential: the Harness endpoint verifies it. This process never adds
+    // one — a request that arrived without a bearer must reach the plugin as an
+    // unauthenticated request, so the plugin can refuse it.
+    const headers = selectForwardHeaders(frame.headers ?? {})
     const target = targetFor(frame.path)
     const response = await fetch(target, {
       method: frame.method ?? 'POST',

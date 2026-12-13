@@ -15,6 +15,7 @@
 import { createHash, timingSafeEqual } from 'node:crypto'
 import { createServer } from 'node:http'
 import { readFileSync } from 'node:fs'
+import { StringDecoder } from 'node:string_decoder'
 
 const PROTOCOL_VERSION = '2025-06-18'
 const MAX_BODY_BYTES = 8 * 1024 * 1024
@@ -30,6 +31,39 @@ const json = (res, status, payload, extraHeaders = {}) => {
     ...extraHeaders,
   })
   res.end(body)
+}
+
+/**
+ * The bearer out of an `Authorization` header, or '' when there is none.
+ *
+ * The scheme is required and is the only thing that is case-insensitive: a bare
+ * token with no `Bearer` is not an Authorization header this endpoint
+ * understands, and silently accepting it would widen what counts as a credential.
+ *
+ * @param {string | undefined} header
+ * @returns {string} the token, or '' when the header is absent or malformed
+ */
+export function bearerOf(header) {
+  if (typeof header !== 'string') return ''
+  const match = /^Bearer[ \t]+([\x21-\x7e]+)[ \t]*$/i.exec(header.trim())
+  return match === null ? '' : match[1]
+}
+
+/**
+ * Whether a request's Host names this listener.
+ *
+ * It binds loopback, but loopback is not a defence against a browser: a page
+ * that resolves its own domain to 127.0.0.1 can read what it likes from this
+ * port. Requiring the Host to be a loopback spelling closes that, which is why
+ * every local caller — the bridge included — sets one.
+ *
+ * @param {string | undefined} host
+ * @returns {boolean}
+ */
+export function hostIsLocal(host) {
+  if (typeof host !== 'string' || host === '') return false
+  const name = host.replace(/:\d+$/, '').toLowerCase()
+  return name === '127.0.0.1' || name === 'localhost' || name === '[::1]' || name === '::1'
 }
 
 const rpcError = (id, code, message) => ({ jsonrpc: '2.0', id: id ?? null, error: { code, message } })
@@ -146,8 +180,20 @@ export function createRelayServer(options) {
     }
   }
 
-  const server = createServer(async (req, res) => {
+  /**
+   * One request. Contained on purpose: an exception escaping here rejects the
+   * promise `createServer` was handed, and an unhandled rejection ends the
+   * process — taking every profile on this port with it.
+   */
+  async function handleRequest(req, res) {
     const url = new URL(req.url ?? '/', `http://${host}`)
+
+    // A page on any origin can reach a loopback port if it can point its own
+    // hostname at 127.0.0.1; it cannot forge a loopback Host.
+    if (!hostIsLocal(req.headers.host)) {
+      log(`rejected a request whose Host was ${JSON.stringify(req.headers.host)}`)
+      return json(res, 403, { error: 'this endpoint is addressed as 127.0.0.1' })
+    }
 
     if (req.method === 'GET' && url.pathname === '/health') {
       // One answer for the whole listener: on one port the operator asks once.
@@ -164,7 +210,7 @@ export function createRelayServer(options) {
       })))
       return json(res, 200, { ok: true, port, profiles })
     }
-    const presented = (req.headers.authorization ?? '').replace(/^Bearer\s+/i, '').trim()
+    const presented = bearerOf(req.headers.authorization)
     const isBase = url.pathname === basePath || url.pathname === `${basePath}/`
     const exact = routes.get(url.pathname)
     const route = exact ?? (isBase ? routeByToken(presented) : undefined)
@@ -175,23 +221,44 @@ export function createRelayServer(options) {
         res.writeHead(401, { 'www-authenticate': 'Bearer', 'content-type': 'application/json' })
         return res.end(JSON.stringify({ error: 'unauthorized' }))
       }
-      return json(res, 404, { error: `not found; POST one of ${[...routes.keys()].join(', ')}, or ${basePath}/` })
+      // No route list: an unauthenticated 404 used to enumerate every profile.
+      return json(res, 404, { error: 'not found' })
+    }
+    // On the shared path the bearer already chose the route; on a profile path it
+    // still has to match that profile. Authorization comes before the method
+    // check so an unauthenticated caller cannot tell a real path from a fake one.
+    if (exact !== undefined && !tokenMatches(route.readToken(), presented)) {
+      res.writeHead(401, { 'www-authenticate': 'Bearer', 'content-type': 'application/json' })
+      return res.end(JSON.stringify({ error: 'unauthorized' }))
     }
     if (req.method !== 'POST') {
       res.writeHead(405, { allow: 'POST', 'content-type': 'text/plain' })
       return res.end('Method Not Allowed\n')
     }
-    // On the shared path the bearer already chose the route; on a profile path it
-    // still has to match that profile.
-    if (exact !== undefined && !tokenMatches(route.readToken(), presented)) {
-      res.writeHead(401, { 'www-authenticate': 'Bearer', 'content-type': 'application/json' })
-      return res.end(JSON.stringify({ error: 'unauthorized' }))
-    }
 
+    // Reading the body can fail on its own: a client that hangs up mid-upload
+    // makes the request stream throw `aborted`, and an exception escaping this
+    // handler rejects the promise `createServer` was given — which, on modern
+    // Node, ends the process and every profile with it. A disconnect is the
+    // client's problem, never the listener's.
     let raw = ''
-    for await (const chunk of req) {
-      raw += chunk.toString('utf8')
-      if (raw.length > MAX_BODY_BYTES) return json(res, 413, { error: 'body too large' })
+    let bytes = 0
+    // Decode across chunks: a multi-byte character split by TCP would otherwise
+    // become U+FFFD, which changes tool arguments without telling anyone.
+    const decoder = new StringDecoder('utf8')
+    try {
+      for await (const chunk of req) {
+        bytes += chunk.length
+        // The cap is bytes on the wire, not UTF-16 units: 8 MiB of CJK text is
+        // 24 MB, and counting `string.length` would let it through.
+        if (bytes > MAX_BODY_BYTES) return json(res, 413, { error: 'body too large' })
+        raw += decoder.write(chunk)
+      }
+      raw += decoder.end()
+    } catch (error) {
+      log(`relay request body was not readable: ${error instanceof Error ? error.message : String(error)}`)
+      if (!res.headersSent) return json(res, 400, { error: 'request body was not readable' })
+      return
     }
 
     let payload
@@ -219,6 +286,24 @@ export function createRelayServer(options) {
     } finally {
       clearTimeout(timer)
     }
+  }
+
+  const server = createServer((req, res) => {
+    handleRequest(req, res).catch((error) => {
+      log(`relay request failed: ${error instanceof Error ? error.message : String(error)}`)
+      try {
+        if (!res.headersSent) json(res, 500, { error: 'internal error' })
+        else res.destroy()
+      } catch {
+        /* the socket is already gone */
+      }
+    })
+  })
+
+  // Malformed HTTP never reaches the handler; without a listener Node treats a
+  // client error as fatal, which would be the same outage by another route.
+  server.on('clientError', (error, socket) => {
+    if (socket.writable) socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n')
   })
 
   return {

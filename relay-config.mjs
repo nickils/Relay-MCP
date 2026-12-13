@@ -82,6 +82,9 @@ export function validateConfig(config) {
     if (profile.access !== undefined && (typeof profile.access !== 'string' || profile.access.trim() === '')) {
       throw new Error(`relay-mcp: profile ${profile.id} has an empty access preset`)
     }
+    if (profile.mcpTools !== undefined && typeof profile.mcpTools !== 'boolean') {
+      throw new Error(`relay-mcp: profile ${profile.id} mcpTools must be true or false`)
+    }
   }
   const host = config.host ?? '127.0.0.1'
   if (typeof host !== 'string' || !LOOPBACK_HOSTS.has(host)) {

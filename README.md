@@ -1,4 +1,4 @@
-﻿# Relay MCP
+# Relay MCP
 
 [![CI](https://github.com/nickils/Relay-MCP/actions/workflows/test.yml/badge.svg)](https://github.com/nickils/Relay-MCP/actions/workflows/test.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -117,6 +117,7 @@ public relay forwards, so the path a remote agent uses is the same one this plug
         cwd: C:\work\project
         access: read-only
         exclude: [pwsh]      # optional per-profile removals
+        mcpTools: false      # offer tools answered by other MCP servers (default: no)
         turnMode: true       # record relayed calls in that chat (default)
         turnIdleMs: 60000    # quiet period that ends a recorded burst
 ```
@@ -207,8 +208,9 @@ Two things it will not do:
 - **It never writes assistant text.** The remote model's words are not transmitted over MCP, and inventing
   them would put fiction in your log. A recorded turn has requests and tools, and no reply.
 - **It never joins a turn that is already open.** If you send a prompt into that chat and the agent loop
-  starts its own turn, relayed calls stay out of the log until it finishes instead of forging steps into
-  somebody else's turn.
+  starts its own turn, relayed calls still run, but they are **not recorded** — putting their steps into
+  somebody else's turn would forge that turn's history. They are not replayed afterwards either, so a call
+  that ran while a local turn was open is invisible in the log.
 
 If a call throws after its request was recorded, the harness closes the pair the way the loop's own repair
 does (an ordinary failure when the call started, the format's `TOOL_NOT_STARTED` repair when it did not),
@@ -278,6 +280,16 @@ explanation. A file write gives a bare non-zero exit with no output; a process l
 because the shell reports success, prints its own "Launch requested", exits 0, and nothing
 starts. Both read like a broken tool rather than a boundary.
 
+Two qualifications, because an overclaim is worse than a caveat:
+
+- The sandbox covers the **Harness's own tools**. A tool that another program answers over MCP
+  (`mcp__*`) is only piped bytes by the Harness — its file writes and process launches are that
+  program's, not the sandbox's — so those tools are **off by default** and a profile opts in with
+  `mcpTools: true`.
+- Excluded tools are refused **by name** as well as hidden from the list. `create_goal` and
+  `update_goal` are in that set: a goal keeps the session working across automatic rounds, so a
+  remote call could start local model turns here.
+
 What makes it grantable is `sandbox_permissions` on the call itself. Retrying the *same* call once
 with `sandbox_permissions` (`workspace-write` or `danger-full-access`) and a `justification`
 raises a Harness approval request, and the human answers it in the Relay chat: the ordinary
@@ -313,12 +325,17 @@ limits come from the Host rather than from this plugin:
   writing a config row for a directory the user never chose.
 - Request bodies on the MCP endpoint are capped at 8 MiB, a call is aborted when its client disconnects,
   and a dispatched call always gets a closing log entry even if it throws.
+- A request whose `Host` is not loopback is refused, so a page that points its own hostname at
+  `127.0.0.1` cannot read this port; a `404` no longer lists the routes it does have.
+- Over the public transport the **Worker refuses any request without an `Authorization` header**, and the
+  bridge forwards the client's headers untouched — it never mints a credential. (A bridge that filled in
+  the profile's own bearer was a real hole: it turned an anonymous request into an authenticated one.)
 
 What the remote agent can *do* is the honest part of the model: it holds the profile's tool list, so it
-can run those tools. The protection is not that it is limited to "safe" tools — it is that every call is
-sandboxed, that leaving the sandbox needs your click on an approval card, and that the chat records what
-ran. Treat the bearer like a password for that profile, and treat the remote agent like a colleague with
-that profile's access.
+can run those tools. The protection is not that it is limited to "safe" tools — it is that the Harness's
+own tools run inside the sandbox, that leaving the sandbox needs your click on an approval card, and that
+the chat records what ran. Treat the bearer like a password for that profile, and treat the remote agent
+like a colleague with that profile's access.
 
 ## Current state
 

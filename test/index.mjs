@@ -6,6 +6,7 @@
 // on a developer machine and on CI.
 import './relay-harness.test.mjs'
 import './relay-server.test.mjs'
+import './transport.test.mjs'
 import './projection.test.mjs'
 import './resume-contract.test.mjs'
 import './settings.test.mjs'

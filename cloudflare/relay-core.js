@@ -21,24 +21,21 @@ const HOP_BY_HOP = new Set(['host', 'connection', 'upgrade', 'keep-alive', 'tran
 /**
  * Decide the headers the local Harness receives.
  *
- * The client's own `Authorization` wins: the Harness endpoint verifies it and
- * answers 401 itself, so a bearer rotated in the plugin needs no Worker change
- * and the Worker holds no client credential at all. The fallback token is used
- * only for a request that carried no authorization (local tooling, a health
- * probe), so the plugin still sees a credential it can judge.
+ * The client's own `Authorization` is forwarded and is the only credential in
+ * play: the plugin verifies it and answers 401 itself. The bridge must never
+ * mint one — a fallback token here turns "no credential" into "this profile's
+ * credential", which made an authorized call out of an anonymous one. That was
+ * a critical hole, not a convenience: it is the difference between a public
+ * front door and a public doorbell that lets anyone in.
  *
  * @param headers - headers the Worker relayed from the client.
- * @param fallbackToken - the Harness token, for requests that carried none.
  * @returns headers safe to send to 127.0.0.1.
  */
-export function selectForwardHeaders(headers = {}, fallbackToken) {
+export function selectForwardHeaders(headers = {}) {
   const out = {}
   for (const [name, value] of Object.entries(headers)) {
     if (HOP_BY_HOP.has(name.toLowerCase())) continue
     out[name.toLowerCase()] = value
-  }
-  if (out.authorization === undefined || out.authorization === '') {
-    if (typeof fallbackToken === 'string' && fallbackToken !== '') out.authorization = `Bearer ${fallbackToken}`
   }
   out.host = '127.0.0.1'
   return out

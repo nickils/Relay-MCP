@@ -141,6 +141,32 @@ describe('createProfileHarness', () => {
     assert.equal(tools[1].description, 'Read a file', 'a tool that cannot escalate keeps its own copy')
   })
 
+  it('keeps another program’s tools out unless the profile asks for them', async () => {
+    // An `mcp__` tool is answered by a separate process the Harness only pipes
+    // bytes to, so the sandbox does not apply to it. Offering it by default would
+    // make "every call is sandboxed" false.
+    const { ctx } = harnessStub()
+    ctx.tools.getAll = () => [
+      { name: 'pwsh', description: 'Run a command' },
+      { name: 'mcp__Obsidian-Vault__write_note', description: 'Write a note' },
+      { name: 'create_goal', description: 'Keep working across rounds' },
+    ]
+    const closed = createProfileHarness(ctx, { profileId: 'main', cwd: 'C:\\work\\main' })
+    assert.deepEqual((await closed.listTools()).map((tool) => tool.name), ['pwsh'])
+    // Guessing the hidden name is refused by the call path too, not just by the list.
+    await assert.rejects(
+      () => closed.callTool('mcp__Obsidian-Vault__write_note', {}, undefined),
+      /is not offered to this Relay profile/,
+    )
+
+    const open = createProfileHarness(ctx, { profileId: 'main', cwd: 'C:\\work\\main', mcpTools: true })
+    assert.deepEqual(
+      (await open.listTools()).map((tool) => tool.name),
+      ['pwsh', 'mcp__Obsidian-Vault__write_note'],
+      'a goal tool stays out even with MCP tools enabled',
+    )
+  })
+
   it('executes through the Host pipeline under the profile Agent, without log coordinates', async () => {
     const { ctx, state } = harnessStub()
     const profile = createProfileHarness(ctx, { profileId: 'main', cwd: 'C:\\work\\main' })

@@ -1,4 +1,4 @@
-﻿# Reverse bridge: a public MCP front door without a tunnel
+# Reverse bridge: a public MCP front door without a tunnel
 
 The Relay endpoint binds `127.0.0.1` on purpose, so nothing off the machine can reach it directly. This
 folder is the optional public transport: a Cloudflare Worker that holds **one outbound WebSocket** from
@@ -20,9 +20,11 @@ enough.
 
 ## What is public and who checks what
 
-- The Worker is a **messenger, not a gatekeeper**: it relays the request — `Authorization` included — to
-  the bridge, and the Harness endpoint on your PC verifies the bearer itself. That is why rotating a
-  profile token needs no Worker change.
+- The Worker **requires an `Authorization` header and relays it unchanged**; the Harness endpoint on your
+  PC is what decides whether that bearer is valid. So a rotation needs no Worker change, and a request
+  that carries no credential stops at the front door. The bridge forwards exactly the headers it is given
+  — it must never add one, because "no credential" becoming "this profile's credential" is the difference
+  between a locked door and a doorman who lets everyone in.
 - `BRIDGE_TOKEN` is the only thing the Worker checks before it will hold a socket. Without it, anyone
   could open the bridge socket, receive every relayed request, and read the client's bearer out of it.
   Treat it as the password of the tunnel.

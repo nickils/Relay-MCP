@@ -1,6 +1,8 @@
 import { after, before, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { createRelayServer, projectResult } from '../relay-server.mjs'
+import { once } from 'node:events'
+import { connect } from 'node:net'
+import { bearerOf, createRelayServer, hostIsLocal, projectResult } from '../relay-server.mjs'
 
 const PORT = 53991
 const TOKEN = 'test-token-value'
@@ -34,6 +36,25 @@ const post = async (body, token = TOKEN) => {
 }
 
 describe('relay-server', () => {
+  it('reads a bearer only from a proper Bearer header', () => {
+    assert.equal(bearerOf('Bearer abc'), 'abc')
+    assert.equal(bearerOf('bearer   abc  '), 'abc')
+    assert.equal(bearerOf('abc'), '', 'a bare token is not Authorization')
+    assert.equal(bearerOf('Basic abc'), '')
+    assert.equal(bearerOf(''), '')
+    assert.equal(bearerOf(undefined), '')
+    assert.equal(bearerOf('Bearer a b'), '', 'a space is not part of a token')
+  })
+
+  it('accepts only a loopback Host', () => {
+    assert.equal(hostIsLocal('127.0.0.1:53090'), true)
+    assert.equal(hostIsLocal('localhost:53090'), true)
+    assert.equal(hostIsLocal('[::1]:53090'), true)
+    assert.equal(hostIsLocal('relay.example'), false)
+    assert.equal(hostIsLocal('127.0.0.1.evil.example'), false)
+    assert.equal(hostIsLocal(undefined), false)
+  })
+
   before(async () => {
     relay = createRelayServer({ port: PORT, path: PATH, readToken: () => TOKEN, bridge })
     await relay.listen()
@@ -106,8 +127,30 @@ describe('relay-server', () => {
   })
 
   it('rejects a non-POST request on the endpoint path', async () => {
+    // Authorization first: an unauthenticated caller must not be able to tell a
+    // real path from a fake one by the status it gets back.
     const response = await fetch(URL_, { method: 'GET' })
-    assert.equal(response.status, 405)
+    assert.equal(response.status, 401)
+    const authorized = await fetch(URL_, { method: 'GET', headers: { authorization: `Bearer ${TOKEN}` } })
+    assert.equal(authorized.status, 405)
+  })
+
+  it('refuses a credential that is not a Bearer header', async () => {
+    // Accepting a bare token would widen what counts as a credential.
+    const bare = await fetch(URL_, { method: 'POST', headers: { authorization: TOKEN }, body: '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' })
+    assert.equal(bare.status, 401)
+    const other = await fetch(URL_, { method: 'POST', headers: { authorization: `Basic ${TOKEN}` }, body: '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' })
+    assert.equal(other.status, 401)
+  })
+
+  it('refuses a request whose Host is not loopback', async () => {
+    // A page can point its own hostname at 127.0.0.1; it cannot forge this.
+    const raw = connect(PORT, '127.0.0.1')
+    await once(raw, 'connect')
+    raw.write(`GET ${PATH} HTTP/1.1\r\nHost: rebind.example\r\n\r\n`)
+    const [chunk] = await once(raw, 'data')
+    raw.destroy()
+    assert.match(String(chunk), /^HTTP\/1\.1 403/)
   })
 
   it('serves health without a token but not on the endpoint path', async () => {
@@ -205,6 +248,35 @@ describe('relay-server', () => {
       assert.equal((await call('/relay/one', 'token-one')).body.result.content[0].text, 'one')
     } finally {
       await shared.close()
+    }
+  })
+
+  it('survives a client that hangs up mid-body', async () => {
+    // A disconnect makes the request stream throw `aborted`. Outside a catch,
+    // that rejecting handler ends the process — and with it every profile on
+    // the port, which is an outage any authenticated client could ask for.
+    const server = createRelayServer({
+      port: PORT + 4,
+      path: PATH,
+      readToken: () => TOKEN,
+      bridge,
+    })
+    await server.listen()
+    try {
+      const socket = connect(PORT + 4, '127.0.0.1')
+      await once(socket, 'connect')
+      socket.write(
+        `POST ${PATH} HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer ${TOKEN}\r\n`
+        + 'Content-Type: application/json\r\nContent-Length: 400\r\n\r\n{"jsonrpc":"2.0"',
+      )
+      await new Promise((resolve) => setTimeout(resolve, 60))
+      socket.destroy()
+      await new Promise((resolve) => setTimeout(resolve, 150))
+
+      const health = await fetch(`http://127.0.0.1:${PORT + 4}/health`)
+      assert.equal(health.status, 200, 'the listener must still be serving')
+    } finally {
+      await server.close()
     }
   })
 

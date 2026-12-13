@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Relay MCP — Cordis Host plugin.
  *
  * Every configured profile becomes:
@@ -348,6 +348,9 @@ export function apply(ctx, config) {
           cwd: profile.cwd,
           ...(profile.exclude === undefined ? {} : { exclude: profile.exclude }),
           turnMode: profile.turnMode ?? true,
+          // Another program's tools are not the Harness's to sandbox, so they
+          // are opt-in: a profile that wants them says so in its config.
+          mcpTools: profile.mcpTools === true,
           ...(typeof profile.turnIdleMs === 'number' ? { turnIdleMs: profile.turnIdleMs } : {}),
           title: profile.title ?? profile.name ?? profile.id,
           ...(profile.access === undefined ? {} : { access: profile.access }),
