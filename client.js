@@ -73,6 +73,7 @@ window.__ModuleLoader__.load({
       rotated: 'New token minted. The old one stops working immediately.',
       serving: 'Serving',
       notServing: 'Not serving',
+      notPublishedHint: 'Reachable only on this machine. Set publicUrl in this plugin’s config to publish an address a remote agent can use.',
       tokenWarning: 'Anyone holding this token can use this profile’s tools on this machine.',
       rotate: 'New token',
     }
@@ -107,46 +108,55 @@ window.__ModuleLoader__.load({
       rotated: '已生成新令牌，旧令牌立即失效。',
       serving: '服务中',
       notServing: '未服务',
+      notPublishedHint: '仅能在本机访问。在此插件配置中设置 publicUrl 以发布远程代理可用的地址。',
       tokenWarning: '任何持有此令牌的人都可以在本机使用此配置的工具。',
       rotate: '新令牌',
     }
 
     /** Styles are rendered as part of the tree, so unmounting takes them with it. */
     const CSS = `
-.relay-page { display:flex; flex-direction:column; gap:14px; color:var(--dsw-alias-label-primary); font-size:13px; line-height:1.5; }
-.relay-lead { margin:0; color:var(--dsw-alias-label-secondary); max-width:62ch; }
-.relay-heading { margin:6px 0 0; font-size:13px; font-weight:600; color:var(--dsw-alias-label-secondary); }
-.relay-list { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:8px; }
-.relay-card { border:1px solid var(--dsw-alias-border-l1); border-radius:10px; background:var(--dsw-alias-bg-layer-1); padding:12px 14px; display:flex; flex-direction:column; gap:10px; }
-.relay-card-head { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
-.relay-name { font-weight:600; font-size:14px; }
+/* Page frame copied from the General page: 18px title, 13px group headings,
+   and one card per group whose rows are separated by hairline dividers. */
+.relay-page { display:flex; flex-direction:column; gap:28px; width:100%; min-width:0; padding:8px 0; color:var(--dsw-alias-label-primary); font-size:14px; line-height:22px; }
+.relay-title { margin:0 0 -4px; font-size:18px; line-height:28px; font-weight:500; }
+.relay-lead { margin:-14px 0 0; color:var(--dsw-alias-label-secondary); font-size:13px; line-height:20px; max-width:66ch; }
+.relay-group { display:flex; flex-direction:column; gap:10px; min-width:0; }
+.relay-group-title { margin:0; font-size:13px; line-height:22px; font-weight:500; color:var(--dsw-alias-label-primary); }
+.relay-card { min-width:0; padding:0 16px; border:0.5px solid var(--dsw-alias-settings-card-stroke, var(--dsw-alias-border-l1)); border-radius:var(--dsw-radius-xl, 12px); background:var(--dsw-alias-settings-card-fill, var(--dsw-alias-bg-layer-1)); }
+.relay-row { display:flex; gap:16px; align-items:center; justify-content:space-between; padding:16px 0; border-bottom:0.5px solid var(--dsw-alias-border-l2); overflow-wrap:anywhere; }
+.relay-row:last-child { border-bottom:none; }
+.relay-row-stacked { flex-direction:column; align-items:stretch; gap:10px; }
+.relay-stack { display:flex; flex-direction:column; gap:2px; min-width:0; }
+.relay-label { display:flex; flex-direction:column; gap:2px; min-width:0; }
+.relay-hint { color:var(--dsw-alias-label-secondary); font-size:12px; line-height:18px; }
+.relay-name { display:flex; align-items:center; gap:8px; flex-wrap:wrap; font-weight:500; }
 .relay-dot { width:8px; height:8px; border-radius:50%; background:var(--dsw-alias-state-idle-primary); flex:none; }
-.relay-dot[data-state="on"] { background:var(--dsw-alias-state-success-primary); }
-.relay-dot[data-state="error"] { background:var(--dsw-alias-state-error-primary); }
-.relay-chip { font-size:11px; padding:1px 7px; border-radius:999px; border:1px solid var(--dsw-alias-border-l1); color:var(--dsw-alias-label-secondary); }
-.relay-meta { color:var(--dsw-alias-label-secondary); font-size:12px; word-break:break-all; }
-.relay-meta code { font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:11.5px; }
-.relay-error { color:var(--dsw-alias-state-error-primary); font-size:12px; margin:0; }
-.relay-notice { color:var(--dsw-alias-state-success-primary); font-size:12px; margin:0; }
-.relay-warn { color:var(--dsw-alias-state-warn-primary); font-size:12px; margin:0; max-width:62ch; }
-.relay-actions { display:flex; gap:8px; flex-wrap:wrap; }
-.relay-button { font:inherit; font-size:12.5px; padding:4px 11px; border-radius:8px; border:1px solid var(--dsw-alias-border-l2); background:transparent; color:var(--dsw-alias-label-primary); cursor:pointer; }
+.relay-dot[data-state='on'] { background:var(--dsw-alias-state-success-primary); }
+.relay-dot[data-state='error'] { background:var(--dsw-alias-state-error-primary); }
+.relay-chip { font-size:11px; line-height:16px; padding:1px 8px; border-radius:999px; border:0.5px solid var(--dsw-alias-border-l2); color:var(--dsw-alias-label-secondary); font-weight:400; }
+.relay-mono { font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:12px; line-height:18px; color:var(--dsw-alias-label-secondary); word-break:break-all; }
+.relay-error { color:var(--dsw-alias-state-error-primary); font-size:13px; line-height:20px; margin:0; }
+.relay-notice { color:var(--dsw-alias-state-success-primary); font-size:13px; line-height:20px; margin:0; }
+.relay-warn { color:var(--dsw-alias-state-warn-primary); font-size:13px; line-height:20px; margin:0; max-width:66ch; }
+.relay-actions { display:flex; gap:8px; flex-wrap:wrap; align-items:center; flex:none; }
+.relay-button { font:inherit; font-size:13px; line-height:20px; padding:5px 12px; border-radius:var(--dsw-radius-m, 8px); border:0.5px solid var(--dsw-alias-border-l2); background:transparent; color:var(--dsw-alias-label-primary); cursor:pointer; white-space:nowrap; }
 .relay-button:hover:not(:disabled) { background:var(--dsw-alias-bg-layer-2); }
-.relay-button:disabled { opacity:.5; cursor:default; }
-.relay-button[data-variant="primary"] { background:var(--dsw-alias-brand-primary); border-color:var(--dsw-alias-brand-primary); color:var(--dsw-alias-bg-base); }
-.relay-button[data-variant="danger"] { color:var(--dsw-alias-state-error-primary); border-color:var(--dsw-alias-state-error-primary); }
-.relay-input, .relay-select { font:inherit; font-size:12.5px; padding:5px 9px; border-radius:8px; border:1px solid var(--dsw-alias-border-l1); background:var(--dsw-alias-bg-base); color:var(--dsw-alias-label-primary); min-width:0; }
+.relay-button:disabled { opacity:.45; cursor:default; }
+.relay-button:focus-visible { outline:2px solid var(--dsw-alias-brand-primary); outline-offset:1px; }
+.relay-button[data-variant='primary'] { background:var(--dsw-alias-brand-primary); border-color:var(--dsw-alias-brand-primary); color:var(--dsw-alias-bg-base); }
+.relay-button[data-variant='primary']:hover:not(:disabled) { filter:brightness(1.06); background:var(--dsw-alias-brand-primary); }
+.relay-button[data-variant='danger'] { color:var(--dsw-alias-state-error-primary); border-color:color-mix(in srgb, var(--dsw-alias-state-error-primary) 40%, transparent); }
+.relay-input, .relay-select { font:inherit; font-size:13px; line-height:20px; padding:5px 10px; border-radius:var(--dsw-radius-m, 8px); border:0.5px solid var(--dsw-alias-border-l2); background:var(--dsw-alias-bg-base); color:var(--dsw-alias-label-primary); min-width:0; box-sizing:border-box; }
 .relay-input:focus, .relay-select:focus { outline:2px solid var(--dsw-alias-brand-primary); outline-offset:-1px; }
-.relay-field { display:flex; flex-direction:column; gap:4px; }
-.relay-field > span { font-size:12px; color:var(--dsw-alias-label-secondary); }
-.relay-hint { font-size:11.5px; color:var(--dsw-alias-label-secondary); }
-.relay-form { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.4fr) minmax(0,.9fr) auto; gap:10px; align-items:end; }
-@media (max-width:720px) { .relay-form { grid-template-columns:1fr; } }
-.relay-workspace { display:flex; gap:6px; }
-.relay-workspace .relay-select, .relay-workspace .relay-input { flex:1; }
-.relay-token { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
-.relay-token code { flex:1; min-width:0; word-break:break-all; font-size:11.5px; padding:5px 8px; border-radius:7px; background:var(--dsw-alias-bg-layer-2); }
-.relay-empty { color:var(--dsw-alias-label-secondary); margin:0; }
+.relay-control { display:flex; gap:8px; align-items:center; flex:0 1 320px; min-width:0; }
+.relay-control > .relay-input, .relay-control > .relay-select { flex:1 1 auto; min-width:0; width:100%; }
+.relay-code { flex:1 1 auto; min-width:0; font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:12px; line-height:18px; padding:6px 10px; border-radius:var(--dsw-radius-m, 8px); background:var(--dsw-alias-bg-layer-2); word-break:break-all; }
+.relay-empty { margin:0; padding:16px 0; color:var(--dsw-alias-label-secondary); }
+.relay-inline { display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
+@media (max-width:640px) {
+  .relay-row { flex-direction:column; align-items:stretch; gap:10px; }
+  .relay-control { flex:1 1 auto; }
+}
 `
 
     /** Slots, locale and the folder picker are optional: a Host without them still gets the composer block. */
@@ -243,8 +253,7 @@ window.__ModuleLoader__.load({
     }
 
     // ── Job 2: Settings → Relay MCP ────────────────────────────────────────
-
-    /** One row of the profile list, with its inline editor. */
+    /** One profile: what it is, where it lives, and the three things you can do to it. */
     function ProfileCard(props) {
       const { profile, page } = props
       const { t, busy, editing, confirming, revealed } = page
@@ -253,63 +262,21 @@ window.__ModuleLoader__.load({
       const token = revealed?.id === profile.id ? revealed.token : null
       const status = profile.error !== null ? 'error' : profile.running ? 'on' : 'off'
 
-      return h('li', { className: 'relay-card' },
-        h('div', { className: 'relay-card-head' },
-          h('span', { className: 'relay-dot', 'data-state': status }),
-          h('span', { className: 'relay-name' }, profile.name),
-          h('span', { className: 'relay-chip' }, profile.access ?? t('accessDefault')),
-          h('span', { className: 'relay-chip' }, profile.running ? t('serving') : t('notServing')),
-        ),
-        isEditing
-          ? h('div', { className: 'relay-actions' },
-            h('input', {
-              className: 'relay-input',
-              value: editing.name,
-              autoFocus: true,
-              disabled: busy,
-              onChange: (event) => page.setEditing({ id: profile.id, name: event.target.value, access: editing.access }),
-              onKeyDown: (event) => {
-                if (event.key === 'Enter') page.saveEdit(profile)
-                if (event.key === 'Escape') page.setEditing(null)
-              },
-            }),
-            h('select', {
-              className: 'relay-select',
-              value: editing.access,
-              disabled: busy,
-              onChange: (event) => page.setEditing({ id: profile.id, name: editing.name, access: event.target.value }),
-            },
-              page.presets.map((preset) => h('option', { key: preset.value, value: preset.value }, preset.label)),
-              h('option', { key: '__default', value: '' }, t('accessDefault')),
+      const rows = [
+        h('div', { className: 'relay-row', key: 'main' },
+          h('div', { className: 'relay-label' },
+            h('span', { className: 'relay-name' },
+              h('span', { className: 'relay-dot', 'data-state': status }),
+              profile.name,
+              h('span', { className: 'relay-chip' }, profile.access ?? t('accessDefault')),
+              h('span', { className: 'relay-chip' }, profile.running ? t('serving') : t('notServing')),
             ),
-            h('button', { type: 'button', className: 'relay-button', 'data-variant': 'primary', disabled: busy, onClick: () => page.saveEdit(profile) }, t('save')),
-            h('button', { type: 'button', className: 'relay-button', disabled: busy, onClick: () => page.setEditing(null) }, t('cancel')),
-          )
-          : h('div', { className: 'relay-meta' },
-            h('div', null, profile.cwd),
-            h('div', null, h('code', null, profile.sessionId), profile.url === null ? '' : ` · ${profile.url}`),
+            h('span', { className: 'relay-hint' }, profile.cwd),
+            h('span', { className: 'relay-mono' }, profile.url),
+            profile.published ? null : h('span', { className: 'relay-hint' }, t('notPublishedHint')),
+            profile.error === null ? null : h('span', { className: 'relay-error' }, profile.error),
           ),
-        profile.error === null ? null : h('p', { className: 'relay-error' }, profile.error),
-        token === null ? null : h('div', null,
-          h('div', { className: 'relay-token' },
-            h('code', null, token),
-            h('button', {
-              type: 'button',
-              className: 'relay-button',
-              onClick: () => page.copyToken(profile.id, token),
-            }, page.copied === profile.id ? t('copied') : t('copy')),
-            h('button', { type: 'button', className: 'relay-button', disabled: busy, onClick: () => page.rotate(profile) }, t('rotate')),
-            h('button', { type: 'button', className: 'relay-button', onClick: () => page.setRevealed(null) }, t('hideToken')),
-          ),
-          h('p', { className: 'relay-warn' }, t('tokenWarning')),
-        ),
-        isConfirming
-          ? h('div', { className: 'relay-actions' },
-            h('p', { className: 'relay-warn' }, t('confirmRemove')),
-            h('button', { type: 'button', className: 'relay-button', 'data-variant': 'danger', disabled: busy, onClick: () => page.remove(profile) }, t('remove')),
-            h('button', { type: 'button', className: 'relay-button', disabled: busy, onClick: () => page.setConfirming(null) }, t('cancel')),
-          )
-          : h('div', { className: 'relay-actions' },
+          h('div', { className: 'relay-actions' },
             h('button', {
               type: 'button',
               className: 'relay-button',
@@ -330,6 +297,78 @@ window.__ModuleLoader__.load({
               onClick: () => page.setConfirming(profile.id),
             }, t('remove')),
           ),
+        ),
+      ]
+
+      if (isEditing) {
+        rows.push(h('div', { className: 'relay-row', key: 'edit' },
+          h('div', { className: 'relay-control' },
+            h('input', {
+              className: 'relay-input',
+              value: editing.name,
+              autoFocus: true,
+              disabled: busy,
+              'aria-label': t('name'),
+              onChange: (event) => page.setEditing({ id: profile.id, name: event.target.value, access: editing.access }),
+              onKeyDown: (event) => {
+                if (event.key === 'Enter') page.saveEdit(profile)
+                if (event.key === 'Escape') page.setEditing(null)
+              },
+            }),
+            h('select', {
+              className: 'relay-select',
+              value: editing.access,
+              disabled: busy,
+              'aria-label': t('access'),
+              onChange: (event) => page.setEditing({ id: profile.id, name: editing.name, access: event.target.value }),
+            },
+              page.presets.map((preset) => h('option', { key: preset.value, value: preset.value }, preset.label)),
+              h('option', { key: '__default', value: '' }, t('accessDefault')),
+            ),
+          ),
+          h('div', { className: 'relay-actions' },
+            h('button', { type: 'button', className: 'relay-button', 'data-variant': 'primary', disabled: busy, onClick: () => page.saveEdit(profile) }, t('save')),
+            h('button', { type: 'button', className: 'relay-button', disabled: busy, onClick: () => page.setEditing(null) }, t('cancel')),
+          ),
+        ))
+      }
+
+      if (token !== null) {
+        rows.push(h('div', { className: 'relay-row relay-row-stacked', key: 'token' },
+          h('div', { className: 'relay-control' },
+            h('code', { className: 'relay-code' }, token),
+            h('button', {
+              type: 'button',
+              className: 'relay-button',
+              onClick: () => page.copyToken(profile.id, token),
+            }, page.copied === profile.id ? t('copied') : t('copy')),
+            h('button', { type: 'button', className: 'relay-button', disabled: busy, onClick: () => page.rotate(profile) }, t('rotate')),
+          ),
+          h('span', { className: 'relay-warn' }, t('tokenWarning')),
+        ))
+      }
+
+      if (isConfirming) {
+        rows.push(h('div', { className: 'relay-row', key: 'confirm' },
+          h('span', { className: 'relay-hint' }, t('confirmRemove')),
+          h('div', { className: 'relay-actions' },
+            h('button', { type: 'button', className: 'relay-button', 'data-variant': 'danger', disabled: busy, onClick: () => page.remove(profile) }, t('remove')),
+            h('button', { type: 'button', className: 'relay-button', disabled: busy, onClick: () => page.setConfirming(null) }, t('cancel')),
+          ),
+        ))
+      }
+
+      return rows
+    }
+
+    /** One labelled row of the new-profile form: a label on the left, a control on the right. */
+    function FieldRow(props) {
+      return h('div', { className: 'relay-row' },
+        h('div', { className: 'relay-label' },
+          h('span', null, props.label),
+          props.hint === undefined ? null : h('span', { className: 'relay-hint' }, props.hint),
+        ),
+        h('div', { className: 'relay-control' }, props.children),
       )
     }
 
@@ -368,7 +407,7 @@ window.__ModuleLoader__.load({
       /**
        * Re-read the page after the row restarted. A save tears this row down and
        * builds it again, so the new route may not answer on the first try; a few
-       * short retries converge without ever showing a spinner that never stops.
+       * short retries converge without showing a spinner that never stops.
        */
       const refreshSoon = React.useCallback(async () => {
         for (let attempt = 0; attempt < 6; attempt += 1) {
@@ -417,7 +456,10 @@ window.__ModuleLoader__.load({
       if (state === null) {
         return h('section', { className: 'relay-page' },
           h('style', null, CSS),
-          error === null ? h('p', { className: 'relay-lead' }, '…') : h('p', { className: 'relay-error' }, error),
+          h('h2', { className: 'relay-title' }, t('sectionTitle')),
+          error === null
+            ? h('p', { className: 'relay-lead' }, '…')
+            : h('p', { className: 'relay-error' }, error),
         )
       }
 
@@ -477,84 +519,100 @@ window.__ModuleLoader__.load({
         },
       }
 
+      const pickedWorkspaceIsListed = state.workspaces.some((workspace) => workspace.path === draft.cwd)
+
       return h('section', { className: 'relay-page' },
         h('style', null, CSS),
+        h('h2', { className: 'relay-title' }, t('sectionTitle')),
         h('p', { className: 'relay-lead' }, t('lead')),
-
-        h('h3', { className: 'relay-heading' }, t('profilesHeading')),
-        state.profiles.length === 0
-          ? h('p', { className: 'relay-empty' }, t('noProfiles'))
-          : h('ul', { className: 'relay-list' },
-            state.profiles.map((profile) => h(ProfileCard, { key: profile.id, profile, page }))),
-
-        h('h3', { className: 'relay-heading' }, t('newHeading')),
-        state.writable ? null : h('p', { className: 'relay-warn' }, t('notWritable')),
-        h('form', { className: 'relay-form', onSubmit: create },
-          h('label', { className: 'relay-field' },
-            h('span', null, t('name')),
-            h('input', {
-              className: 'relay-input',
-              value: draft.name,
-              placeholder: t('nameHint'),
-              disabled: busy || !state.writable,
-              onChange: (event) => setDraft({ ...draft, name: event.target.value }),
-            }),
-          ),
-          h('div', { className: 'relay-field' },
-            h('span', null, t('workspace')),
-            h('div', { className: 'relay-workspace' },
-              h('select', {
-                className: 'relay-select',
-                value: state.workspaces.some((workspace) => workspace.path === draft.cwd) ? draft.cwd : '',
-                disabled: busy || !state.writable,
-                onChange: (event) => setDraft({ ...draft, cwd: event.target.value }),
-              },
-                h('option', { value: '' }, t('workspaceHint')),
-                state.workspaces.map((workspace) => h('option', { key: workspace.id, value: workspace.path },
-                  workspace.title === '' ? workspace.path : `${workspace.title} — ${workspace.path}`)),
-              ),
-              props.pickDirectory === undefined ? null : h('button', {
-                type: 'button',
-                className: 'relay-button',
-                disabled: busy || !state.writable,
-                onClick: async () => {
-                  const picked = await props.pickDirectory()
-                  if (typeof picked === 'string' && picked !== '') setDraft({ ...draft, cwd: picked })
-                },
-              }, t('browse')),
-            ),
-            // A folded path is still visible: the picker can land anywhere, and
-            // a select alone would show an empty box for a folder it never listed.
-            state.workspaces.some((workspace) => workspace.path === draft.cwd)
-              ? null
-              : h('span', { className: 'relay-hint' }, draft.cwd === '' ? t('workspaceHint') : draft.cwd),
-          ),
-          h('label', { className: 'relay-field' },
-            h('span', null, t('access')),
-            h('select', {
-              className: 'relay-select',
-              value: draft.access,
-              disabled: busy || !state.writable,
-              onChange: (event) => setDraft({ ...draft, access: event.target.value }),
-            },
-              state.presets.map((preset) => h('option', { key: preset.value, value: preset.value }, preset.label)),
-              h('option', { value: '' }, t('accessDefault')),
-            ),
-          ),
-          h('button', {
-            type: 'submit',
-            className: 'relay-button',
-            'data-variant': 'primary',
-            disabled: busy || !state.writable || draft.name.trim() === '' || draft.cwd.trim() === '',
-          }, t('create')),
-        ),
 
         error === null ? null : h('p', { className: 'relay-error' }, error),
         notice === null ? null : h('p', { className: 'relay-notice' }, notice),
+
+        h('section', { className: 'relay-group' },
+          h('h3', { className: 'relay-group-title' }, t('profilesHeading')),
+          h('div', { className: 'relay-card' },
+            state.profiles.length === 0
+              ? h('p', { className: 'relay-empty' }, t('noProfiles'))
+              : state.profiles.map((profile) => h(ProfileCard, { key: profile.id, profile, page })),
+          ),
+        ),
+
+        h('section', { className: 'relay-group' },
+          h('h3', { className: 'relay-group-title' }, t('newHeading')),
+          h('div', { className: 'relay-card' },
+            h('form', { onSubmit: create, style: { display: 'contents' } },
+              h(FieldRow, { label: t('name'), hint: t('nameHint') },
+                h('input', {
+                  className: 'relay-input',
+                  value: draft.name,
+                  disabled: busy || !state.writable,
+                  'aria-label': t('name'),
+                  onChange: (event) => setDraft({ ...draft, name: event.target.value }),
+                }),
+              ),
+              h(FieldRow, {
+                label: t('workspace'),
+                hint: pickedWorkspaceIsListed ? t('workspaceHint') : draft.cwd,
+              },
+                h('select', {
+                  className: 'relay-select',
+                  value: pickedWorkspaceIsListed ? draft.cwd : '',
+                  disabled: busy || !state.writable,
+                  'aria-label': t('workspace'),
+                  onChange: (event) => setDraft({ ...draft, cwd: event.target.value }),
+                },
+                  h('option', { value: '' }, t('workspaceHint')),
+                  state.workspaces.map((workspace) => h('option', { key: workspace.id, value: workspace.path },
+                    workspace.title === '' ? workspace.path : `${workspace.title} — ${workspace.path}`)),
+                ),
+                props.pickDirectory === undefined ? null : h('button', {
+                  type: 'button',
+                  className: 'relay-button',
+                  disabled: busy || !state.writable,
+                  onClick: async () => {
+                    const picked = await props.pickDirectory()
+                    if (typeof picked === 'string' && picked !== '') setDraft({ ...draft, cwd: picked })
+                  },
+                }, t('browse')),
+              ),
+              h(FieldRow, { label: t('access') },
+                h('select', {
+                  className: 'relay-select',
+                  value: draft.access,
+                  disabled: busy || !state.writable,
+                  'aria-label': t('access'),
+                  onChange: (event) => setDraft({ ...draft, access: event.target.value }),
+                },
+                  state.presets.map((preset) => h('option', { key: preset.value, value: preset.value }, preset.label)),
+                  h('option', { value: '' }, t('accessDefault')),
+                ),
+              ),
+              h('div', { className: 'relay-row' },
+                h('span', { className: 'relay-hint' }, state.writable ? '' : t('notWritable')),
+                h('div', { className: 'relay-actions' },
+                  h('button', {
+                    type: 'submit',
+                    className: 'relay-button',
+                    'data-variant': 'primary',
+                    disabled: busy || !state.writable || draft.name.trim() === '' || draft.cwd.trim() === '',
+                  }, t('create')),
+                ),
+              ),
+            ),
+          ),
+        ),
       )
     }
 
-    /** One refusal from the settings API, with the code kept so callers can tell a refusal from a broken pipe. */
+    /**
+     * Mount Settings → Relay MCP, and the text it speaks.
+     *
+     * The section is registered through the slot that owns it: when that
+     * declaration collapses the entry goes with it, and when it returns the
+     * entry is installed again. Text goes through the Client locale service;
+     * without it the English dictionary is still a complete page.
+     */
     function installSettingsPage(ctx) {
       const slots = service(ctx, 'slots')
       if (typeof slots?.inject !== 'function' || typeof slots?.register !== 'function') return

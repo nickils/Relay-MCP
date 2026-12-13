@@ -23,11 +23,18 @@ Every configured profile becomes **three things**:
 | Thing | Where |
 |---|---|
 | A real Harness **Session** (`relay-<profileId>`) with a real `cwd`, grouped under its workspace in the sidebar | Harness |
-| A loopback MCP endpoint `POST /relay/<profileId>` with its own bearer | this plugin |
-| An endpoint file carrying `{ url, token, sessionId, cwd }` | `<dsh home>/mcp/relay-<profileId>.json` |
+| Its own MCP path `POST /relay/<profileId>` with its own bearer | this plugin |
+| An endpoint file carrying `{ url, publicUrl, token, sessionId, cwd }` | `<dsh home>/mcp/relay-<profileId>.json` |
 
-The profile's Session is created on first use and **resumed** afterwards, so its history and workspace
-persist across restarts. Tools are whatever the profile's preset mounts — nothing is wrapped or custom-made.
+The profile's Session is created when the plugin starts and **resumed** afterwards, so its history and
+workspace persist across restarts — and a profile you just created has a chat in the sidebar immediately,
+instead of appearing only after the first remote tool call. Tools are whatever the profile's preset mounts;
+nothing is wrapped or custom-made.
+
+Every profile is served by **one loopback listener** (one port, one path per profile), so a profile's
+address never moves because another profile was added or removed above it in the list. That path is what a
+public relay forwards, which is why the address you give a remote agent — `<publicUrl>/relay/<id>` — is the
+same one this plugin serves locally.
 
 ## Configuration
 
@@ -57,9 +64,12 @@ Writing YAML is the durable form of this, not the only way to it: **Settings →
 and removes profiles and writes the same list back through the config editor. Use the file for fields the
 page does not show (`exclude`, `turnMode`, `turnIdleMs`, a hand-picked `title`).
 
-Each profile listens on `port + index`. Bearers are minted on first start and stored `0600`; rotate by
-editing the endpoint file or with **New token** on the settings page (the token is re-read per request, so
-no restart is needed).
+`port` is the single loopback port all profiles share. `publicUrl` is the https origin a public relay
+publishes it under: a profile's public endpoint is `<publicUrl>/relay/<id>`. Leave it out and the settings
+page shows the loopback address and says the profile is only reachable on this machine — it never displays
+an address nobody can reach. Bearers are minted on first start and stored `0600`; rotate by editing the
+endpoint file or with **New token** on the settings page (the token is re-read per request, so no restart is
+needed).
 
 `access` is the profile's permission preset — the same sandbox-plus-approval bundle the app's own access
 selector sets. `read-only` keeps it to reading, `workspace-write` lets it change files inside `cwd` and asks
@@ -67,9 +77,9 @@ you about anything beyond that, `danger-full-access` is unrestricted and never a
 to the profile's Session as an ordinary Harness permission change, so it shows up in that chat's own
 controls and survives restarts. Omit it to keep whatever the composition ships with.
 
-`GET /health` on the same port answers without a bearer: tool count, call counters, and the profile's
-Session, name, access and open turn. It exists for the loopback operator, which is the only place that
-port is reachable.
+`GET /health` on the same port answers without a bearer: one entry per profile with its path, call counters,
+live tool count, and the profile's Session, name, access and open turn. It exists for the loopback operator,
+which is the only place that port is reachable.
 
 `DEFAULT_EXCLUDE` keeps human-in-the-loop and installation-management tools away from a remote agent:
 `ask_user_question`, `present`, `subagent*`, `workflow`, `plugin_manager`, `schedule_*` and friends.
@@ -137,7 +147,11 @@ one name is stored and the chat title follows it instead of drifting.
 
 A new profile **chooses its workspace**: pick an existing workspace or browse for a folder. There is no
 default, because guessing would put somebody's chat in a folder they never chose. The id is derived from
-the name (`Work agent` → `work-agent`, and `work-agent-2` if taken) and becomes the chat's Session id.
+the name (`Work agent` → `work-agent`, and `work-agent-2` if taken) and becomes both the chat's Session id
+and its public path. Saving the profile opens its chat at once, in the workspace you picked.
+
+Each row shows the address to give a remote agent: `<publicUrl>/relay/<id>` when the row is published, the
+loopback address (and a line saying so) when it is not.
 
 Saving is an ordinary configuration change. The page asks the Host over one fenced route, `/relay/api/<method>`;
 the Host writes the complete profile list through the **config editor**, which keeps the rest of
@@ -156,6 +170,7 @@ page's credential, because `reveal` hands back a bearer. The page itself never s
 ## Security model
 
 - Listener binds `127.0.0.1` only. Publishing is the relay's job, not this plugin's.
+- One listener, one bearer per path: a token that belongs to another profile does not open this one.
 - Bearer compared in constant time before any protocol handling; nothing is answered unauthenticated.
 - `tools/call` only accepts names the registry **currently** lists — no stale names reach execution.
 - A tool call runs as the profile's Agent through `ctx.agents.withInitiator` + `agent.runMaintenance`, so
@@ -166,16 +181,15 @@ page's credential, because `reveal` hands back a bearer. The page itself never s
 
 Working: bearer-gated endpoint, profile Sessions with resume, turn mode, a composer that is closed for
 Relay chats, per-profile access with a working escalation ladder, profile management from Settings,
-per-profile exclusions, 63 tests.
+one public path per profile, per-profile exclusions, 66 tests.
 
-Not built yet: the model-picker marker, per-profile public publishing (one reverse-bridge target serves one
-profile today), and removing Archive / Fork / Rename from a Relay chat's sidebar menu — those are built-in
-`ui-workspace` contributions a plugin cannot take away.
+Not built yet: the model-picker marker, and removing Archive / Fork / Rename from a Relay chat's sidebar
+menu — those are built-in `ui-workspace` contributions a plugin cannot take away.
 
 ## Development
 
 ```powershell
-node --test test/*.test.mjs     # 63 tests, no runtime dependencies
+node --test test/*.test.mjs     # 66 tests, no runtime dependencies
 ```
 
 Install into a profile as a local bundle (Plugins → Add plugin, or the plugin manager with this path).

@@ -112,6 +112,7 @@ export function installSettings(hooks) {
     return {
       port: config.port,
       host: config.host,
+      publicUrl: config.publicUrl,
       writable: hooks.canSave(),
       presets: hooks.presets(),
       workspaces: hooks.workspaces(),
@@ -125,11 +126,10 @@ export function installSettings(hooks) {
           access: typeof profile.access === 'string' ? profile.access : null,
           sessionId: live.sessionId,
           url: live.url,
+          localUrl: live.localUrl,
+          published: live.published === true,
           running: live.running,
           error: live.error,
-          // The URL the profile's own MCP client points at. Shown, not acted on:
-          // publishing it is a transport decision this page does not make.
-          note: 'Point an MCP client at this URL with the profile bearer.',
         }
       }),
     }

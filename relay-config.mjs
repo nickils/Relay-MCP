@@ -27,7 +27,7 @@ export const NAME_MAX = 64
  * settings form, so they say what to fix rather than what went wrong inside.
  *
  * @param {unknown} config the row's config, as written in YAML or sent by the UI
- * @returns {{ port: number, host: string, profiles: Array<Record<string, unknown> & { id: string, cwd: string }> }}
+ * @returns {{ port: number, host: string, publicUrl: string, profiles: Array<Record<string, unknown> & { id: string, cwd: string }> }}
  */
 export function validateConfig(config) {
   if (!config || typeof config !== 'object') throw new Error('relay-mcp needs a config object')
@@ -60,7 +60,31 @@ export function validateConfig(config) {
       throw new Error(`relay-mcp: profile ${profile.id} has an empty access preset`)
     }
   }
-  return { port, profiles, host: config.host ?? '127.0.0.1' }
+  return { port, profiles, host: config.host ?? '127.0.0.1', publicUrl: publicUrlOf(config.publicUrl) }
+}
+
+/**
+ * The public base a profile's endpoint is published under, such as
+ * `https://mcp.example.com`. A profile's own public path is
+ * `<publicUrl>/relay/<id>`, which is the path this plugin always mounts, so the
+ * address a remote agent is given is stable whether it is reached through this
+ * loopback listener or through a public relay in front of it.
+ *
+ * Empty means "not published": the settings page then shows the loopback URL and
+ * says so, instead of inventing an address nobody can reach.
+ *
+ * @param {unknown} value
+ * @returns {string}
+ */
+function publicUrlOf(value) {
+  if (value === undefined || value === null) return ''
+  if (typeof value !== 'string') throw new Error('relay-mcp: publicUrl must be a string')
+  const trimmed = value.trim().replace(/\/+$/, '')
+  if (trimmed === '') return ''
+  if (!/^https?:\/\//i.test(trimmed)) {
+    throw new Error(`relay-mcp: publicUrl must be an http(s) URL, got ${JSON.stringify(value)}`)
+  }
+  return trimmed
 }
 
 /**

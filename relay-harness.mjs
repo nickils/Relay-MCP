@@ -210,6 +210,25 @@ export function createProfileHarness(ctx, options) {
     // these services must still get its endpoint.
     try { nameChat(agent) } catch (error) { log(`cannot name the chat (${messageOf(error)})`) }
     try { applyAccess(agent) } catch (error) { log(`cannot apply access (${messageOf(error)})`) }
+    try { unarchiveChat() } catch (error) { log(`cannot unarchive the chat (${messageOf(error)})`) }
+  }
+
+  /**
+   * Put the profile's chat back in the sidebar if it was archived.
+   *
+   * Removing a profile archives its chat, and a profile created later can derive
+   * the same id — the same name in the same workspace. Without this the session
+   * would serve tools while the sidebar showed nothing, which reads as "the
+   * profile I just made did not appear". Unarchiving an id that was never
+   * archived is a no-op, so this is safe on every start.
+   */
+  function unarchiveChat() {
+    const registry = service('workspaceRegistry')
+    if (typeof registry?.unarchiveSession !== 'function') return
+    const result = registry.unarchiveSession(sessionId)
+    if (result !== null && typeof result === 'object' && typeof result.catch === 'function') {
+      result.catch((error) => log(`cannot unarchive the chat (${messageOf(error)})`))
+    }
   }
 
   /**

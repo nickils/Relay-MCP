@@ -174,10 +174,15 @@ export function apply(ctx, config) {
   /** Live facts for one profile, whether or not its endpoint came up. */
   const describe = (id) => {
     const entry = live.get(id)
+    const local = `http://${settings.host}:${settings.port}/relay/${id}`
     return {
       sessionId: entry?.sessionId ?? sessionIdFor(id),
       running: entry?.running === true,
-      url: entry?.url ?? null,
+      // The address a remote agent is given: the public one when this row is
+      // published, the loopback one otherwise.
+      url: settings.publicUrl === '' ? local : `${settings.publicUrl}/relay/${id}`,
+      localUrl: local,
+      published: settings.publicUrl !== '',
       error: entry?.error ?? null,
     }
   }
@@ -206,17 +211,21 @@ export function apply(ctx, config) {
   }
 
   ctx.effect(() => {
-    /** @type {Array<{ close: () => Promise<void> }>} */
-    const servers = []
+    /** @type {{ close: () => Promise<void> } | undefined} */
+    let server
     /** @type {Array<{ close: () => void }>} */
     const harnesses = []
+    /** Profiles whose listener came up, so their chats can be created once everything is bound. */
+    const serving = []
     let disposed = false
 
     void (async () => {
       mkdirSync(endpointDir, { recursive: true })
 
-      for (const [index, profile] of settings.profiles.entries()) {
-        const port = settings.port + index
+      // Every profile shares one listener: a profile's public path must not move
+      // because another profile was added or removed above it in the list.
+      const routes = []
+      for (const profile of settings.profiles) {
         const path = `/relay/${profile.id}`
         const file = endpointFile(profile.id)
 
@@ -225,7 +234,7 @@ export function apply(ctx, config) {
         mkdirSync(profile.cwd, { recursive: true })
 
         const saved = ensureToken(file)
-        const entry = { sessionId: sessionIdFor(profile.id), url: null, running: false, error: null }
+        const entry = { sessionId: sessionIdFor(profile.id), running: false, error: null }
         live.set(profile.id, entry)
 
         const harness = createProfileHarness(ctx, {
@@ -250,46 +259,67 @@ export function apply(ctx, config) {
           }
         }
 
-        const relay = createRelayServer({
-          port,
+        routes.push({
           path,
-          host: settings.host,
           readToken: () => readJson(file)?.token ?? '',
           bridge: {
             listTools: () => harness.listTools(),
             callTool: (tool, args, signal) => harness.callTool(tool, args, signal),
             stats: () => harness.stats(),
           },
-          log: stderr,
         })
+        serving.push({ profile, harness, file, saved, entry })
+      }
 
-        try {
-          await relay.listen()
-        } catch (error) {
-          entry.error = `cannot listen on ${settings.host}:${port} (${messageOf(error)})`
-          stderr(`profile ${profile.id}: ${entry.error}`)
-          continue
-        }
-        if (disposed) { await relay.close().catch(() => undefined); return }
-        servers.push(relay)
-        entry.url = `http://${settings.host}:${port}${path}`
+      const relay = createRelayServer({
+        port: settings.port,
+        host: settings.host,
+        routes,
+        log: stderr,
+      })
+      try {
+        await relay.listen()
+      } catch (error) {
+        const reason = `cannot listen on ${settings.host}:${settings.port} (${messageOf(error)})`
+        stderr(reason)
+        for (const { entry } of serving) entry.error = reason
+        return
+      }
+      if (disposed) { await relay.close().catch(() => undefined); return }
+      server = relay
+
+      for (const { profile, harness, file, saved, entry } of serving) {
+        const path = `/relay/${profile.id}`
+        const local = `http://${settings.host}:${settings.port}${path}`
         entry.running = true
-
         writePrivateJson(file, {
           profileId: profile.id,
           title: profile.title ?? profile.name ?? profile.id,
           sessionId: harness.sessionId,
           cwd: profile.cwd,
-          url: entry.url,
+          url: local,
+          ...(settings.publicUrl === '' ? {} : { publicUrl: `${settings.publicUrl}${path}` }),
           token: saved.token,
           turnMode: profile.turnMode ?? true,
           ...(profile.access === undefined ? {} : { access: profile.access }),
-          note: 'Bearer for this Relay profile. Point an HTTPS MCP relay at url, then use this token as the Authorization header.',
+          note: 'Bearer for this Relay profile. Point an MCP client at url (or publicUrl when present), '
+            + 'then use this token as the Authorization header.',
         })
-        stderr(`profile ${profile.id} serving ${path} on ${settings.host}:${port} (session ${harness.sessionId})`)
+        stderr(`profile ${profile.id} serving ${path} on ${settings.host}:${settings.port} (session ${harness.sessionId})`)
       }
 
-      if (servers.length === 0) stderr('no profile endpoint started')
+      // Give every profile its chat now. A Relay profile that exists in the
+      // settings list but shows nothing in the sidebar looks broken, and until
+      // this ran the chat only appeared on the first relayed tool call. The
+      // session is what the sidebar lists, so create or resume it here, once.
+      await Promise.all(serving.map(async ({ profile, harness, entry }) => {
+        try {
+          await harness.resolveAgent()
+        } catch (error) {
+          entry.error = messageOf(error)
+          stderr(`profile ${profile.id}: cannot open its chat (${entry.error})`)
+        }
+      }))
     })().catch((error) => stderr(`startup failed: ${messageOf(error)}`))
 
     return async () => {
@@ -297,7 +327,7 @@ export function apply(ctx, config) {
       // Close a recorded burst before the Session goes away, so a reload never
       // leaves a turn open forever.
       for (const harness of harnesses) harness.close()
-      for (const server of servers) await server.close().catch(() => undefined)
+      await server?.close().catch(() => undefined)
     }
   }, 'relay-mcp: profile endpoints')
 }

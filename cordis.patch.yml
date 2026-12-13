@@ -9,6 +9,14 @@
 # rather than `!!js` expressions. Keep this file for the defaults and for the
 # fields the settings page does not show (exclude, turnMode, turnIdleMs, title).
 #
+# Top-level fields:
+#   port         the one loopback port every profile is served on. Each profile
+#                answers at /relay/<id>, so its address does not move when
+#                another profile is added or removed.
+#   publicUrl    the https origin a public relay publishes that port under; a
+#                profile's public endpoint is <publicUrl>/relay/<id>. Left out,
+#                the settings page shows the loopback address and says so.
+#
 # Per profile:
 #   cwd          the workspace this profile belongs to — required, and there is
 #                no default: a profile's chat lands in that workspace

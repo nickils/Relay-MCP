@@ -43,9 +43,13 @@ function tokenMatches(expected, presented) {
 /**
  * @param {object} options
  * @param {number} options.port loopback port to listen on
- * @param {string} options.path route the endpoint is mounted at, e.g. '/relay'
- * @param {() => string} options.readToken called per request, so rotation needs no restart
- * @param {{ listTools(): Promise<Array<{name: string, description?: string, inputSchema: object}>>, callTool(name: string, args: object, signal: AbortSignal): Promise<unknown> }} options.bridge
+ * @param {Array<{ path: string, readToken: () => string, bridge: object }>} [options.routes]
+ *   every profile served by this one listener, each at its own path and with its
+ *   own bearer. One port means a profile's public path never moves when another
+ *   profile is added or removed.
+ * @param {string} [options.path] single-route form, mounted at this path
+ * @param {() => string} [options.readToken] single-route form
+ * @param {object} [options.bridge] single-route form
  * @param {string} [options.host] loopback address; defaults to 127.0.0.1
  * @param {number} [options.requestTimeoutMs]
  * @param {(message: string) => void} [options.log]
@@ -53,23 +57,15 @@ function tokenMatches(expected, presented) {
 export function createRelayServer(options) {
   const {
     port,
-    path = '/relay',
-    readToken,
-    bridge,
     host = '127.0.0.1',
     requestTimeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
     log = () => {},
   } = options
 
-  if (!bridge || typeof bridge.listTools !== 'function' || typeof bridge.callTool !== 'function') {
-    throw new Error('createRelayServer requires a bridge with listTools() and callTool()')
-  }
-
-  let calls = 0
-  let inFlight = 0
+  const routes = normalizeRoutes(options)
 
   /** Dispatch one JSON-RPC request. Notifications return undefined. */
-  async function dispatch(message, signal) {
+  async function dispatch(message, signal, route) {
     const { id, method, params } = message
     switch (method) {
       case 'initialize':
@@ -90,7 +86,7 @@ export function createRelayServer(options) {
         return method === 'ping' ? { jsonrpc: '2.0', id, result: {} } : undefined
 
       case 'tools/list': {
-        const tools = await bridge.listTools()
+        const tools = await route.bridge.listTools()
         // Harness registers JSON Schema already; pass name/description/schema through untouched.
         return { jsonrpc: '2.0', id, result: { tools: tools.map((tool) => ({
           name: tool.name,
@@ -104,15 +100,15 @@ export function createRelayServer(options) {
         const args = params?.arguments ?? {}
         if (typeof name !== 'string' || name === '') return rpcError(id, -32602, 'tools/call requires a tool name')
         // Only names the registry currently offers reach execution.
-        const visible = await bridge.listTools()
+        const visible = await route.bridge.listTools()
         if (!visible.some((tool) => tool.name === name)) return rpcError(id, -32602, `unknown tool ${JSON.stringify(name)}`)
-        calls += 1
-        inFlight += 1
+        route.calls += 1
+        route.inFlight += 1
         try {
-          const result = await bridge.callTool(name, args, signal)
+          const result = await route.bridge.callTool(name, args, signal)
           return { jsonrpc: '2.0', id, result: projectResult(result) }
         } finally {
-          inFlight -= 1
+          route.inFlight -= 1
         }
       }
 
@@ -125,24 +121,29 @@ export function createRelayServer(options) {
     const url = new URL(req.url ?? '/', `http://${host}`)
 
     if (req.method === 'GET' && url.pathname === '/health') {
-      return json(res, 200, {
-        ok: true,
-        port,
-        path,
-        calls,
-        inFlight,
-        tools: (await bridge.listTools().catch(() => [])).length,
-        ...(typeof bridge.stats === 'function' ? { profile: bridge.stats() } : {}),
-      })
+      // One answer for the whole listener: on one port the operator asks once.
+      // Tool counts are read live, so a profile that cannot resolve its Agent
+      // shows zero rather than failing the whole report.
+      const profiles = await Promise.all([...routes.values()].map(async (route) => ({
+        path: route.path,
+        calls: route.calls,
+        inFlight: route.inFlight,
+        tools: (await route.bridge.listTools().catch(() => [])).length,
+        ...(typeof route.bridge.stats === 'function' ? { profile: route.bridge.stats() } : {}),
+      })))
+      return json(res, 200, { ok: true, port, profiles })
     }
-    if (url.pathname !== path) return json(res, 404, { error: `not found; POST ${path}` })
+    const route = routes.get(url.pathname)
+    if (route === undefined) {
+      return json(res, 404, { error: `not found; POST one of ${[...routes.keys()].join(', ')}` })
+    }
     if (req.method !== 'POST') {
       res.writeHead(405, { allow: 'POST', 'content-type': 'text/plain' })
       return res.end('Method Not Allowed\n')
     }
 
     const presented = (req.headers.authorization ?? '').replace(/^Bearer\s+/i, '').trim()
-    if (!tokenMatches(readToken(), presented)) {
+    if (!tokenMatches(route.readToken(), presented)) {
       res.writeHead(401, { 'www-authenticate': 'Bearer', 'content-type': 'application/json' })
       return res.end(JSON.stringify({ error: 'unauthorized' }))
     }
@@ -166,7 +167,7 @@ export function createRelayServer(options) {
       const answers = []
       for (const message of batch) {
         if (!message || typeof message.method !== 'string') { answers.push(rpcError(message?.id, -32600, 'invalid request')); continue }
-        const answer = await dispatch(message, controller.signal)
+        const answer = await dispatch(message, controller.signal, route)
         if (answer !== undefined) answers.push(answer)
       }
       if (answers.length === 0) { res.writeHead(202); return res.end() }
@@ -190,8 +191,43 @@ export function createRelayServer(options) {
       server.listen(port, host)
     }),
     close: () => new Promise((resolve, reject) => server.close((error) => (error ? reject(error) : resolve()))),
-    stats: () => ({ calls, inFlight }),
+    stats: () => ({
+      calls: [...routes.values()].reduce((total, route) => total + route.calls, 0),
+      inFlight: [...routes.values()].reduce((total, route) => total + route.inFlight, 0),
+    }),
   }
+}
+
+/**
+ * Read the route table, accepting the single-route form as well.
+ *
+ * The single form is what the tests and any older caller use; the table is what
+ * the plugin mounts so that every profile shares one port.
+ *
+ * @param {object} options the options passed to {@link createRelayServer}
+ * @returns {Map<string, { path: string, readToken: () => string, bridge: object, calls: number, inFlight: number }>}
+ */
+function normalizeRoutes(options) {
+  const routes = new Map()
+  const declared = Array.isArray(options.routes)
+    ? options.routes
+    : [{ path: options.path ?? '/relay', readToken: options.readToken, bridge: options.bridge }]
+
+  for (const route of declared) {
+    if (typeof route?.path !== 'string' || !route.path.startsWith('/')) {
+      throw new Error(`a relay route needs an absolute path, got ${JSON.stringify(route?.path)}`)
+    }
+    if (typeof route.readToken !== 'function') {
+      throw new Error(`relay route ${route.path} needs readToken()`)
+    }
+    if (!route.bridge || typeof route.bridge.listTools !== 'function' || typeof route.bridge.callTool !== 'function') {
+      throw new Error(`relay route ${route.path} needs a bridge with listTools() and callTool()`)
+    }
+    if (routes.has(route.path)) throw new Error(`duplicate relay route ${route.path}`)
+    routes.set(route.path, { path: route.path, readToken: route.readToken, bridge: route.bridge, calls: 0, inFlight: 0 })
+  }
+  if (routes.size === 0) throw new Error('createRelayServer needs at least one route')
+  return routes
 }
 
 /**

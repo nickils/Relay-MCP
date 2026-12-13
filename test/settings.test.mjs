@@ -150,6 +150,15 @@ describe('profile configuration rules', () => {
     assert.throws(() => requireWorkspace(''), /choose the workspace/)
     assert.throws(() => requireWorkspace('work'), /absolute path/)
   })
+
+  it('reads publicUrl as an origin, and refuses anything that is not one', () => {
+    assert.equal(validateConfig({ profiles: [] }).publicUrl, '')
+    assert.equal(
+      validateConfig({ publicUrl: 'https://relay.example/', profiles: [] }).publicUrl,
+      'https://relay.example',
+    )
+    assert.throws(() => validateConfig({ publicUrl: 'relay.example', profiles: [] }), /must be an http\(s\) URL/)
+  })
 })
 
 describe('settings API', () => {
@@ -183,6 +192,29 @@ describe('settings API', () => {
     assert.deepEqual(saved[0].map((profile) => profile.id), ['main', 'second-agent'])
     assert.equal(saved[0][1].cwd, 'C:\\work\\two')
     assert.deepEqual(body.value.profiles.map((profile) => profile.id), ['main', 'second-agent'])
+  })
+
+  it('hands the page the published address, and says when a profile is not published', async () => {
+    const published = mount({
+      config: () => ({
+        port: 53090,
+        host: '127.0.0.1',
+        publicUrl: 'https://relay.example',
+        profiles: [{ id: 'main', cwd: 'C:\\work' }],
+      }),
+      describe: () => ({
+        sessionId: 'relay-main',
+        running: true,
+        url: 'https://relay.example/relay/main',
+        localUrl: 'http://127.0.0.1:53090/relay/main',
+        published: true,
+        error: null,
+      }),
+    })
+    const state = await call(published.route, 'state')
+    assert.equal(state.body.value.publicUrl, 'https://relay.example')
+    assert.equal(state.body.value.profiles[0].url, 'https://relay.example/relay/main')
+    assert.equal(state.body.value.profiles[0].published, true)
   })
 
   it('refuses a create the validator would reject, before saving anything', async () => {

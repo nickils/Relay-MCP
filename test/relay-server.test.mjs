@@ -103,7 +103,62 @@ describe('relay-server', () => {
     assert.equal(response.status, 200)
     const health = await response.json()
     assert.equal(health.ok, true)
-    assert.equal(health.tools, 2)
+    // One listener serves every profile, so the report is per route.
+    assert.equal(health.profiles.length, 1)
+    assert.equal(health.profiles[0].path, PATH)
+    assert.equal(health.profiles[0].tools, 2)
+  })
+
+  it('serves several profiles on one port, each with its own bearer', async () => {
+    const shared = createRelayServer({
+      port: PORT + 2,
+      routes: [
+        {
+          path: '/relay/one',
+          readToken: () => 'token-one',
+          bridge: {
+            listTools: async () => [{ name: 'a', inputSchema: {} }],
+            callTool: async () => ({ content: [{ type: 'text', text: 'one' }] }),
+          },
+        },
+        {
+          path: '/relay/two',
+          readToken: () => 'token-two',
+          bridge: {
+            listTools: async () => [{ name: 'b', inputSchema: {} }],
+            callTool: async () => ({ content: [{ type: 'text', text: 'two' }] }),
+          },
+        },
+      ],
+    })
+    await shared.listen()
+    try {
+      const call = async (path, token) => {
+        const response = await fetch(`http://127.0.0.1:${PORT + 2}${path}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+        })
+        return { status: response.status, body: await response.json() }
+      }
+
+      const first = await call('/relay/one', 'token-one')
+      assert.equal(first.status, 200)
+      assert.deepEqual(first.body.result.tools.map((tool) => tool.name), ['a'])
+
+      // Each path checks its own bearer: a token that belongs to another
+      // profile must not open this one.
+      const crossed = await call('/relay/two', 'token-one')
+      assert.equal(crossed.status, 401)
+
+      const second = await call('/relay/two', 'token-two')
+      assert.deepEqual(second.body.result.tools.map((tool) => tool.name), ['b'])
+
+      const health = await (await fetch(`http://127.0.0.1:${PORT + 2}/health`)).json()
+      assert.deepEqual(health.profiles.map((entry) => entry.path), ['/relay/one', '/relay/two'])
+    } finally {
+      await shared.close()
+    }
   })
 
   it('propagates a failing bridge call as a JSON-RPC error, not a crash', async () => {
