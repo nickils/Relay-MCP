@@ -90,3 +90,6 @@ agent, with the profile's own bearer as its `Authorization: Bearer` header.
   tool payloads pass through it.
 - **One socket.** All profiles of an installation share the bridge connection; a profile's own path is
   what separates them.
+- **The bridge token travels in the socket URL**, so it appears in the Worker's request logs and in
+  anything else that records URLs. It is not a bearer for tools — the plugin still verifies that per
+  request — but rot it if the logs are shared, and never reuse it elsewhere.
