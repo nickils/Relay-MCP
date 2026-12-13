@@ -20,7 +20,9 @@
  * Client packages must not be required as modules.
  */
 window.__ModuleLoader__.load({
-  id: 'relay-mcp',
+  // The loader matches this id against the package name it fetched the bundle
+  // for (`plugins/??<package>/client.js`), so it must be the package name.
+  id: 'dsh-relay-mcp',
   factory: (require) => {
     const module = { exports: {} }
     const exports = module.exports

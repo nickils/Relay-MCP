@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.1
+
+- **The browser half loads again when installed from npm.** The client bundle registers itself
+  through `__ModuleLoader__.load`, and the loader matches that `id` against the package name it
+  fetched the bundle for. Renaming the package left the id at `relay-mcp`, so the page reported
+  `loaded without registering "dsh-relay-mcp" via __ModuleLoader__.load` and the plugin's settings
+  page and composer block never mounted. The id now follows the package name.
+
 ## 1.0.0
 
 First release, published to npm as **`dsh-relay-mcp`** (`relay-mcp` was already taken).
