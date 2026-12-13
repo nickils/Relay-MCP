@@ -71,7 +71,8 @@ window.__ModuleLoader__.load({
 
     /** @param {import('@deepseek-ai/cordis').Context} ctx - browser context. */
     exports.apply = function apply(ctx) {
-      ctx.slots.register({ name: 'conversation.composer', select }, RelayComposer)
+      // Owned by the plugin fiber, so a reload removes the takeover with it.
+      ctx.effect(() => ctx.slots.register({ name: 'conversation.composer', select }, RelayComposer))
     }
 
     return module.exports

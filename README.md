@@ -49,6 +49,9 @@ persist across restarts. Tools are whatever the profile's preset mounts — noth
 Each profile listens on `port + index`. Bearers are minted on first start and stored `0600`; rotate by
 editing the endpoint file (the token is re-read per request, so no restart is needed).
 
+`GET /health` on the same port answers without a bearer: tool count, call counters, and the profile's
+Session and open turn. It exists for the loopback operator, which is the only place that port is reachable.
+
 `DEFAULT_EXCLUDE` keeps human-in-the-loop and installation-management tools away from a remote agent:
 `ask_user_question`, `present`, `subagent*`, `workflow`, `plugin_manager`, `schedule_*` and friends.
 
