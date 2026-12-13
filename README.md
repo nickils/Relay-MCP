@@ -289,7 +289,8 @@ limits come from the Host rather than from this plugin:
   only runs them through the profile's Agent (`withInitiator` + `runMaintenance`), so Harness keeps
   ownership of validation, approval, sandbox policy, workspace scope and logging.
 - Bearer files are written `0600` in a `0700` directory, and the token is re-read per request, so a
-  rotation takes effect immediately and a stale token stops working.
+  rotation takes effect immediately and a stale token stops working. A bearer file whose profile is no
+  longer configured is deleted at startup, so a secret cannot outlive the row it belonged to.
 - The settings route is registered with `auth: 'required'`: the Host's carrier verifies the browser and
   applies its source checks before the handler runs. It answers only to `POST`, only to its own method
   names (own-property lookup, so prototype members are not callable), and caps request bodies at 64 KiB.

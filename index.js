@@ -17,7 +17,7 @@
  */
 
 import { randomBytes } from 'node:crypto'
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { createProfileHarness, profileInstructions, sessionIdFor } from './relay-harness.mjs'
@@ -276,6 +276,25 @@ export function apply(ctx, config) {
     void save(settings.profiles.filter((candidate) => candidate.id !== profile.id))
       .catch((error) => stderr(`profile ${profile.id}: cannot remove it after its chat was archived (${messageOf(error)})`))
   })
+
+  // A bearer file outlives the profile only when a config was edited by hand:
+  // `remove` deletes it itself. Sweep those, because a later profile of the same
+  // name would otherwise inherit a token somebody believes they revoked.
+  try {
+    mkdirSync(endpointDir, { recursive: true, mode: 0o700 })
+    const kept = new Set(settings.profiles.map((profile) => `relay-${profile.id}.json`))
+    for (const name of readdirSync(endpointDir)) {
+      if (!name.startsWith('relay-') || !name.endsWith('.json') || kept.has(name)) continue
+      const file = join(endpointDir, name)
+      const profileId = readJson(file)?.profileId
+      // Only files this plugin wrote carry a profileId.
+      if (typeof profileId !== 'string') continue
+      rmSync(file, { force: true })
+      stderr(`deleted the bearer file of the removed profile ${profileId}`)
+    }
+  } catch (error) {
+    stderr(`cannot sweep stale bearer files: ${messageOf(error)}`)
+  }
 
   if (settings.profiles.length === 0) {
     stderr('no profiles configured; add one in Settings → Relay MCP')
