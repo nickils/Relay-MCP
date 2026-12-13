@@ -74,7 +74,7 @@ Set `publicUrl` to the Worker's origin in the Relay MCP config:
 
 ```yaml
 - id: relay-mcp
-  name: relay-mcp
+  name: dsh-relay-mcp
   config:
     publicUrl: https://<your-worker>.workers.dev
     profiles: [...]

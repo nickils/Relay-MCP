@@ -2,8 +2,11 @@
 
 ## 1.0.0
 
-First release.
+First release, published to npm as **`dsh-relay-mcp`** (`relay-mcp` was already taken).
 
+- **Installable in one command**: `dsh plugin --profile web add dsh-relay-mcp`, or from the in-app plugin
+  list. The shipped default serves no profile, so installing binds no port and opens no chat until you
+  create one in Settings.
 - **A profile is a chat.** Each configured profile is an ordinary Harness Session in the workspace you
   choose: it is attached to that Workspace, given a first turn so the sidebar lists it, and resumed across
   restarts. The composer is inert (the chat is driven from the other end) and its placeholder follows the

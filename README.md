@@ -1,6 +1,7 @@
 # Relay MCP
 
 [![CI](https://github.com/nickils/Relay-MCP/actions/workflows/test.yml/badge.svg)](https://github.com/nickils/Relay-MCP/actions/workflows/test.yml)
+[![npm](https://img.shields.io/npm/v/dsh-relay-mcp.svg)](https://www.npmjs.com/package/dsh-relay-mcp)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![DeepSeek Harness](https://img.shields.io/badge/DeepSeek%20Harness-0.3.0--rc.1-4d6bfe)](https://github.com/deepseek-ai/deepseek-harness)
 [![Engine](https://img.shields.io/badge/node-%E2%89%A520.3-3c873a.svg)](package.json)
@@ -25,30 +26,42 @@ turn, message or prompt is ever generated on this side.
 | **Sandboxed by default** | `workspace-write` unless you say otherwise, and the endpoint's `initialize` tells the remote agent exactly that — including how to ask you for a one-shot escalation. |
 | **A public address, without a tunnel** | Ship the included Cloudflare Worker + reverse bridge and hand out `<publicUrl>/<installId>/relay/` — one address for the whole installation, with the bearer choosing the profile. The connection is outbound, so no port forwarding and no hostname that changes after a reboot. |
 | **Speaks your language** | The settings page, the inert composer's placeholder and the plugin's own entry follow the Harness language setting — English and 简体中文 are built in, and any other locale falls back to English. Nothing to configure. |
-| **Nothing to build** | Plain ES modules. No bundler, no dependencies, no build step — and 78 tests. |
+| **Nothing to build** | Plain ES modules. No bundler, no dependencies, no build step — and 93 tests. |
 
 ## Install
 
-Requires **DeepSeek Harness 0.3.0-rc.1** or newer in that line, and Node.js 20.3+. There is no build
-step and there are no runtime dependencies.
+Requires **DeepSeek Harness 0.3.0-rc.1** in that line and Node.js 20.3+. There is no build step and
+there are no runtime dependencies.
 
 ```bash
-# 1. Make the package resolvable from the profile that will run it.
-cd ~/.dsh/profiles/<profile>
-pnpm add github:nickils/Relay-MCP        # or: pnpm add link:/path/to/Relay-MCP
-
-# 2. List it as a bundle (this is what applies the plugin's own cordis.patch.yml).
-#    Edit package.json and add "relay-mcp" to dsh.profile.bundles.
-
-# 3. Restart the Harness.
+dsh plugin --profile web add dsh-relay-mcp
 ```
 
-Then open **Settings → Relay MCP**. Creating a profile there writes the config row for you; the same
-row can be written by hand in the profile's `cordis.patch.yml` (an absolute `cwd` is required):
+Restart the Harness and open **Settings → Relay MCP**. Nothing listens until you create a profile
+there: the shipped default serves no profile, so installing the plugin binds no port and opens no
+chat on its own.
+
+Installing from a checkout instead (same result, no npm package):
+
+```bash
+dsh plugin --profile web add github:nickils/Relay-MCP
+```
+
+By hand, if you would rather not use the CLI — all three steps are what the command above does:
+
+```bash
+cd ~/.dsh/profiles/<profile>
+pnpm add link:/path/to/Relay-MCP      # 1. make the package resolvable
+# 2. add "dsh-relay-mcp" to dsh.profile.bundles in that package.json
+# 3. restart the Harness
+```
+
+Creating a profile there writes the config row for you; the same row can be written by hand in the
+profile's `cordis.patch.yml` (an absolute `cwd` is required):
 
 ```yaml
 - id: relay-mcp
-  name: relay-mcp
+  name: dsh-relay-mcp
   config:
     port: 53090
     profiles:
@@ -341,10 +354,37 @@ like a colleague with that profile's access.
 
 Working: bearer-gated endpoint, profile Sessions with resume, turn mode, a composer that is closed for
 Relay chats, per-profile access with the escalation ladder stated to the remote agent, profile
-management from Settings, one public path per installation, per-profile exclusions, 78 tests.
+management from Settings, one public path per installation, per-profile exclusions, 93 tests.
 
 Not built yet: the model-picker marker, and removing Archive / Fork / Rename from a Relay chat's sidebar
 menu — those are built-in `ui-workspace` contributions a plugin cannot take away.
+
+## Compatibility
+
+| | |
+|---|---|
+| DeepSeek Harness | `^0.3.0-rc.1`, declared in `engines.dsh` and verified against 0.3.0-rc.1 |
+| Node.js | 20.3+ — no native modules; the suite runs on Node 20 and 22 in CI |
+| Platform | Windows, macOS, Linux. The endpoint is platform-neutral; the optional public transport's bridge ships as a Windows script |
+| Runtime dependencies | none, and no build step |
+
+## What it touches
+
+- **Network** — binds `127.0.0.1:<port>` (53090 by default) and nothing wider: the bind address is
+  validated as loopback and a request whose `Host` is not loopback is refused. Egress exists only if
+  you publish: the bridge dials the Cloudflare Worker **you** deploy, over WSS. No telemetry, no
+  third-party API, no analytics.
+- **Files** — reads the profile's tool registry and runs tools through the Harness. Writes one bearer
+  per profile to `<dsh home>/mcp/relay-<id>.json` (`0600` in a `0700` directory) and one Session per
+  profile under the workspace you choose. Nothing else on disk is touched by the plugin itself; the
+  tools it exposes can of course write wherever your sandbox allows, which is the point.
+- **Approvals** — unchanged by the plugin. A remote call that wants to leave the sandbox raises the
+  ordinary approval card in that profile's Relay chat, and you answer it there.
+- **Never** — a model turn, a prompt, an API key, or a copy of tool payloads or conversation.
+
+## Category
+
+**Tools & Capabilities → Network & API** — it publishes a profile's tool registry over an MCP endpoint.
 
 ## Development
 
@@ -369,3 +409,7 @@ checked against it instead of against guesswork.
 ## License
 
 [MIT](LICENSE).
+
+## Listing
+
+This project authorizes [DSH Plugin](https://dsh-plugin.org/) to list this repository and display its plugin information.

@@ -1,4 +1,4 @@
-﻿# Relay MCP: serves each configured profile as a loopback MCP endpoint and a
+# Relay MCP: serves each configured profile as a loopback MCP endpoint and a
 # real Harness Session under the workspace named by `cwd`. Every profile gets its
 # own bearer in <dsh home>/mcp/relay-<id>.json.
 #
@@ -34,11 +34,10 @@
 #   turnIdleMs   quiet period that closes a burst (default 60000)
 - insert:
     - id: relay-mcp
-      name: relay-mcp
+      name: dsh-relay-mcp
       config:
         port: 53090
-        profiles:
-          - id: main
-            name: main
-            cwd: !!js dshHomePath('relay', 'main')
-            access: workspace-write
+        # Nothing is served until a profile exists: installing the plugin must
+        # not bind a port or open a chat on its own. Create the first profile in
+        # Settings → Relay MCP, which writes this list back.
+        profiles: []
