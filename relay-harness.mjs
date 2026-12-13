@@ -57,14 +57,18 @@ export function profileInstructions(profile = {}) {
     'Every call runs through Harness execution, so approvals, workspace scope and logging apply.',
     '',
     `Sandbox on "${name}" (${where}): ${sandbox}.`,
-    'A refusal usually reaches you as a bare non-zero exit with no output, not as an explanation —',
-    'do not read that as a broken tool, and do not look for a way around it.',
+    'The refusal is often silent rather than explanatory. A process launch is the clear case: the',
+    'shell reports success, "Launch requested", exit code 0 — and nothing starts. That is the',
+    'sandbox, not a broken tool. Do not retry the same command and do not look for a way around',
+    'it; nothing you can run from inside will start a process the sandbox refuses.',
     '',
     'To ask the human for one-shot wider access, repeat the exact same call once with',
     '`sandbox_permissions` ("workspace-write" or "danger-full-access") and a one-sentence',
-    '`justification` they will read next to the prompt. The grant covers that one call only.',
-    'The prompt appears in the Harness window that has this chat open, so name that chat when you',
-    'ask; with no Harness window open the request fails closed and the call errors.',
+    '`justification` they will read next to the prompt. Ask before attempting a launch this mode',
+    'does not allow, rather than after it fails: an opening of an application, a GUI action or a',
+    'system change is never inside the mode. The grant covers that one call only, so the retry has',
+    'to be the same command. The prompt appears in the Harness window that has this chat open, so',
+    'name that chat when you ask; with no Harness window open the request fails closed.',
   ].join('\n')
 }
 

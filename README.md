@@ -198,8 +198,10 @@ The page itself never sees a token until you press
 
 A profile runs under a Harness sandbox, and the sandbox is not advice: a command that reaches
 outside its `cwd` is refused. Under `workspace-write` that covers writes elsewhere, process
-launches, and anything the sandbox cannot confine — and the refusal usually arrives as a bare
-non-zero exit with no output, which reads like a broken tool rather than a boundary.
+launches, and anything the sandbox cannot confine — and the refusal arrives without an
+explanation. A file write gives a bare non-zero exit with no output; a process launch is worse,
+because the shell reports success, prints its own "Launch requested", exits 0, and nothing
+starts. Both read like a broken tool rather than a boundary.
 
 What makes it grantable is `sandbox_permissions` on the call itself. Retrying the *same* call once
 with `sandbox_permissions` (`workspace-write` or `danger-full-access`) and a `justification`
