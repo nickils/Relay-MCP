@@ -28,3 +28,9 @@
             name: main
             cwd: !!js dshHomePath('relay', 'main')
             access: workspace-write
+          # Test profile: its own workspace, normal workspace-write access. Used
+          # to check that a call reaching outside it asks before acting.
+          - id: probe
+            name: probe
+            cwd: !!js dshHomePath('relay', 'probe')
+            access: workspace-write
