@@ -129,6 +129,8 @@ export function installSettings(hooks) {
       port: config.port,
       host: config.host,
       publicUrl: config.publicUrl,
+      // One address for the installation: the bearer selects the profile.
+      endpoint: typeof hooks.endpoint === 'function' ? hooks.endpoint() : null,
       writable: hooks.canSave(),
       presets: hooks.presets(),
       workspaces: hooks.workspaces(),

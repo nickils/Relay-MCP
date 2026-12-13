@@ -1,4 +1,4 @@
-# Reverse bridge: a public MCP front door without a tunnel
+﻿# Reverse bridge: a public MCP front door without a tunnel
 
 The Relay endpoint binds `127.0.0.1` on purpose, so nothing off the machine can reach it directly. This
 folder is the optional public transport: a Cloudflare Worker that holds **one outbound WebSocket** from
@@ -6,7 +6,7 @@ your machine and forwards client requests through it.
 
 ```
 remote agent ──HTTPS──▶ Worker ──▶ Durable Object ──WebSocket──▶ bridge.mjs (your PC)
-                                                                     │ 127.0.0.1:53090/relay/<id>
+                                                                     │ 127.0.0.1:53090/relay/
                                                                      ▼
                                                               DeepSeek Harness
 ```
@@ -15,7 +15,7 @@ The direction is inverted from a proxy: your machine dials **out**, so nothing h
 addressable, no tunnel URL changes after a reboot, and there is no origin hostname to keep in sync. The
 bridge reconnects on its own; the Worker's URL and the client's token never change.
 
-Nothing here is required for a loopback-only setup. Skip it if `http://127.0.0.1:53090/relay/<id>` is
+Nothing here is required for a loopback-only setup. Skip it if `http://127.0.0.1:53090/relay/` is
 enough.
 
 ## What is public and who checks what
@@ -78,7 +78,7 @@ Set `publicUrl` to the Worker's origin in the Relay MCP config:
     profiles: [...]
 ```
 
-The settings page then shows `<publicUrl>/<installId>/relay/<id>` — the address to hand the remote
+The settings page then shows `<publicUrl>/<installId>/relay/` — the address to hand the remote
 agent, with the profile's own bearer as its `Authorization: Bearer` header.
 
 ## Limits worth knowing

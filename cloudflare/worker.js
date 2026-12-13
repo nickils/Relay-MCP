@@ -262,7 +262,11 @@ function splitPath(pathname) {
   return { installId, rest: `/${rest.join('/')}` }
 }
 
-/** Whether a path names a Relay profile endpoint. */
+/**
+ * Whether a path names a Relay endpoint: either the installation's shared
+ * address (`/relay/`, where the bearer picks the profile) or one profile's own
+ * path (`/relay/<id>`), which stays valid for clients that already have it.
+ */
 function isRelayPath(rest) {
-  return /^\/relay\/[A-Za-z0-9_-]+$/.test(rest)
+  return /^\/relay(?:\/[A-Za-z0-9_-]+)?\/?$/.test(rest)
 }

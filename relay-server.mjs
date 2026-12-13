@@ -53,6 +53,8 @@ function tokenMatches(expected, presented) {
  * @param {() => string} [options.readToken] single-route form
  * @param {object} [options.bridge] single-route form
  * @param {string} [options.host] loopback address; defaults to 127.0.0.1
+ * @param {string} [options.basePath] the shared path every profile also answers on; the
+ *   bearer selects the profile there. Defaults to /relay.
  * @param {number} [options.requestTimeoutMs]
  * @param {(message: string) => void} [options.log]
  */
@@ -65,6 +67,25 @@ export function createRelayServer(options) {
   } = options
 
   const routes = normalizeRoutes(options)
+  /**
+   * The path every profile answers on as well, with the bearer selecting which
+   * one. One installation therefore has one address, and a client configured
+   * with it works for any profile whose token it is given — while the
+   * per-profile path stays valid for clients that already have it.
+   */
+  const basePath = options.basePath ?? '/relay'
+
+  /**
+   * The profile whose bearer this is. Every candidate is compared, so the
+   * answer cannot be read off the time it took.
+   */
+  function routeByToken(presented) {
+    let found
+    for (const candidate of routes.values()) {
+      if (tokenMatches(candidate.readToken(), presented)) found ??= candidate
+    }
+    return found
+  }
 
   /** Dispatch one JSON-RPC request. Notifications return undefined. */
   async function dispatch(message, signal, route) {
@@ -143,17 +164,26 @@ export function createRelayServer(options) {
       })))
       return json(res, 200, { ok: true, port, profiles })
     }
-    const route = routes.get(url.pathname)
+    const presented = (req.headers.authorization ?? '').replace(/^Bearer\s+/i, '').trim()
+    const isBase = url.pathname === basePath || url.pathname === `${basePath}/`
+    const exact = routes.get(url.pathname)
+    const route = exact ?? (isBase ? routeByToken(presented) : undefined)
     if (route === undefined) {
-      return json(res, 404, { error: `not found; POST one of ${[...routes.keys()].join(', ')}` })
+      // The shared path exists; a bearer that names no profile is an auth failure,
+      // not a missing route. Anything else really is not a route.
+      if (isBase) {
+        res.writeHead(401, { 'www-authenticate': 'Bearer', 'content-type': 'application/json' })
+        return res.end(JSON.stringify({ error: 'unauthorized' }))
+      }
+      return json(res, 404, { error: `not found; POST one of ${[...routes.keys()].join(', ')}, or ${basePath}/` })
     }
     if (req.method !== 'POST') {
       res.writeHead(405, { allow: 'POST', 'content-type': 'text/plain' })
       return res.end('Method Not Allowed\n')
     }
-
-    const presented = (req.headers.authorization ?? '').replace(/^Bearer\s+/i, '').trim()
-    if (!tokenMatches(route.readToken(), presented)) {
+    // On the shared path the bearer already chose the route; on a profile path it
+    // still has to match that profile.
+    if (exact !== undefined && !tokenMatches(route.readToken(), presented)) {
       res.writeHead(401, { 'www-authenticate': 'Bearer', 'content-type': 'application/json' })
       return res.end(JSON.stringify({ error: 'unauthorized' }))
     }

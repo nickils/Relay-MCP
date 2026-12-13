@@ -87,7 +87,7 @@ const localUrl = config.localUrl ?? 'http://127.0.0.1:53083/mcp'
  * The bearer for one forwarded path, re-read on every use so a rotation needs
  * no restart.
  *
- * The public path names the profile (`/relay/<id>`), and so does the endpoint
+ * The public path names the profile (`/relay/<id>`) or the shared address (`/relay/`), and so does the endpoint
  * file the plugin publishes, so the fallback is resolved per request instead of
  * being pinned to one profile in this config. A missing file is not fatal: the
  * request goes on without a fallback credential and the endpoint answers 401,

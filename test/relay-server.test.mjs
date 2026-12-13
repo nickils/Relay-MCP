@@ -176,6 +176,38 @@ describe('relay-server', () => {
     }
   })
 
+  it('serves every profile on one shared address, chosen by the bearer', async () => {
+    const shared = createRelayServer({
+      port: PORT + 3,
+      routes: [
+        { path: '/relay/one', readToken: () => 'token-one', bridge: { listTools: async () => [{ name: 'x', inputSchema: {} }], callTool: async () => ({ content: [{ type: 'text', text: 'one' }] }) } },
+        { path: '/relay/two', readToken: () => 'token-two', bridge: { listTools: async () => [{ name: 'x', inputSchema: {} }], callTool: async () => ({ content: [{ type: 'text', text: 'two' }] }) } },
+      ],
+    })
+    await shared.listen()
+    try {
+      const call = async (path, token) => {
+        const response = await fetch(`http://127.0.0.1:${PORT + 3}${path}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', ...(token === null ? {} : { authorization: `Bearer ${token}` }) },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'x', arguments: {} } }),
+        })
+        return { status: response.status, body: await response.json() }
+      }
+
+      // One address per installation: the token decides which profile answers.
+      assert.equal((await call('/relay/', 'token-two')).body.result.content[0].text, 'two')
+      assert.equal((await call('/relay', 'token-one')).body.result.content[0].text, 'one')
+      // A token that names no profile is an auth failure, not a missing route.
+      assert.equal((await call('/relay/', 'nope')).status, 401)
+      assert.equal((await call('/relay/', null)).status, 401)
+      // The per-profile paths still work for clients that already have them.
+      assert.equal((await call('/relay/one', 'token-one')).body.result.content[0].text, 'one')
+    } finally {
+      await shared.close()
+    }
+  })
+
   it('propagates a failing bridge call as a JSON-RPC error, not a crash', async () => {
     const failing = createRelayServer({
       port: PORT + 1,

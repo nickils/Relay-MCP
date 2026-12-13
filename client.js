@@ -67,6 +67,7 @@ window.__ModuleLoader__.load({
       serving: 'Serving',
       notServing: 'Not serving',
       notPublishedHint: 'Reachable only on this machine. Set publicUrl in this plugin’s config to publish an address a remote agent can use.',
+      endpointHint: 'One address for every profile — the token you use decides which one answers.',
       tokenWarning: 'Anyone holding this token can use this profile’s tools on this machine.',
       rotate: 'New token',
       // Shown inside the inert composer. A placeholder, so it fits on one line —
@@ -105,6 +106,7 @@ window.__ModuleLoader__.load({
       serving: '服务中',
       notServing: '未服务',
       notPublishedHint: '仅能在本机访问。在此插件配置中设置 publicUrl 以发布远程代理可用的地址。',
+      endpointHint: '所有配置共用一个地址 —— 使用哪个令牌，就由哪个配置应答。',
       tokenWarning: '任何持有此令牌的人都可以在本机使用此配置的工具。',
       rotate: '新令牌',
       composerReason: '由远程代理驱动 — 在此输入无人接收。',
@@ -283,7 +285,8 @@ window.__ModuleLoader__.load({
               h('span', { className: 'relay-chip' }, profile.running ? t('serving') : t('notServing')),
             ),
             h('span', { className: 'relay-hint' }, profile.cwd),
-            h('span', { className: 'relay-mono' }, profile.url),
+            h('span', { className: 'relay-mono' }, page.endpointUrl ?? profile.url),
+            page.endpointUrl === null ? null : h('span', { className: 'relay-hint' }, t('endpointHint')),
             profile.published ? null : h('span', { className: 'relay-hint' }, t('notPublishedHint')),
             profile.error === null ? null : h('span', { className: 'relay-error' }, profile.error),
           ),
@@ -499,6 +502,10 @@ window.__ModuleLoader__.load({
       const page = {
         t, busy, editing, confirming, revealed, copied,
         presets: state.presets,
+        // The shared address: the bearer picks the profile, so every row shows
+        // the same one. A profile's own path still works; it is just not the
+        // address to hand out.
+        endpointUrl: state.endpoint?.publicUrl ?? state.endpoint?.localUrl ?? null,
         setEditing, setConfirming, setRevealed,
         copyToken: (id, token) => {
           // A failed clipboard write is not worth a panel of its own: the token

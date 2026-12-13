@@ -1,4 +1,4 @@
-# Relay MCP: serves each configured profile as a loopback MCP endpoint and a
+﻿# Relay MCP: serves each configured profile as a loopback MCP endpoint and a
 # real Harness Session under the workspace named by `cwd`. Every profile gets its
 # own bearer in <dsh home>/mcp/relay-<id>.json.
 #
@@ -14,7 +14,7 @@
 #                answers at /relay/<id>, so its address does not move when
 #                another profile is added or removed.
 #   publicUrl    the https origin a public relay publishes that port under; a
-#                profile's public endpoint is <publicUrl>/relay/<id>. Left out,
+#                profile's public endpoint is <publicUrl>/<install>/relay/. Left out,
 #                the settings page shows the loopback address and says so.
 #
 # Per profile:

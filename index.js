@@ -1,9 +1,9 @@
-/**
+﻿/**
  * Relay MCP — Cordis Host plugin.
  *
  * Every configured profile becomes:
  *   - a real Harness Session (Agent + cwd) that appears under its workspace,
- *   - a loopback MCP endpoint `POST /relay/<profileId>` with its own bearer,
+ *   - a loopback MCP endpoint `POST /relay/` where the bearer picks the profile,
  *   - an endpoint file in the Harness home that carries the url and token.
  *
  * Publish an endpoint publicly by pointing an HTTPS relay at it (the reverse
@@ -121,6 +121,18 @@ export function apply(ctx, config) {
       ? ''
       : `${settings.publicUrl}/${installId}/relay/${id}`
   )
+
+  /**
+   * The one address this installation serves every profile on: the bearer
+   * selects which profile answers, so a remote agent is configured once and
+   * swaps tokens when it needs a different profile.
+   */
+  const endpointFor = () => ({
+    ...(settings.publicUrl === '' || installId === undefined
+      ? {}
+      : { publicUrl: `${settings.publicUrl}/${installId}/relay/` }),
+    localUrl: `http://${settings.host}:${settings.port}/relay/`,
+  })
 
   /**
    * What each profile is doing right now, keyed by profile id: the settings page
@@ -246,6 +258,7 @@ export function apply(ctx, config) {
       webServer: appCtx.get('webServer'),
       config: () => settings,
       describe,
+      endpoint: endpointFor,
       save,
       canSave,
       workspaces,
