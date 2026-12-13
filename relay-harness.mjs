@@ -494,6 +494,7 @@ export function createProfileHarness(ctx, options) {
     stats: () => ({
       session: live === undefined ? 'not connected' : sessionId,
       title,
+      workspace: cwd,
       access: currentAccess(),
       ...(failure === undefined ? {} : { error: failure }),
       ...(burst === undefined ? { turn: null } : { turn: { number: burst.turn, step: burst.step } }),
