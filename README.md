@@ -24,7 +24,8 @@ turn, message or prompt is ever generated on this side.
 | **A bearer per profile** | One listener, one path, one token per profile. A token that opens `work` cannot open `home`, and rotating one leaves the others alone. |
 | **Sandboxed by default** | `workspace-write` unless you say otherwise, and the endpoint's `initialize` tells the remote agent exactly that — including how to ask you for a one-shot escalation. |
 | **A public address, without a tunnel** | Ship the included Cloudflare Worker + reverse bridge and hand out `<publicUrl>/<installId>/relay/<id>`. The connection is outbound, so no port forwarding and no hostname that changes after a reboot. |
-| **Nothing to build** | Plain ES modules. No bundler, no dependencies, no build step — and 76 tests. |
+| **Speaks your language** | The settings page, the inert composer's placeholder and the plugin's own entry follow the Harness language setting — English and 简体中文 are built in, and any other locale falls back to English. Nothing to configure. |
+| **Nothing to build** | Plain ES modules. No bundler, no dependencies, no build step — and 77 tests. |
 
 ## Install
 
@@ -137,13 +138,23 @@ bearers and the public path is the bridge's job. `publicUrl` is the https origin
 it under. Leave it out and the settings page shows the loopback address and says the profile is only
 reachable on this machine — it never displays an address nobody can reach.
 
-A published profile's address is `<publicUrl>/<installId>/relay/<id>`. The **install id** is a random
-segment minted on first start into `<dsh home>/mcp/relay-install.json`, and it is what makes one public
-relay safe for everybody: profiles are named by their owner, so without it two people with a profile called
-`work` would be asking for the same public path. With it, each installation has its own address space, its
-own bridge socket, and its own tool surface — one installation cannot reach another's, even with the right
-profile name. The id is a routing key, not a secret; the bearer is still the only thing that authorizes a
-call.
+A published profile's address is `<publicUrl>/<installId>/relay/<profileId>`, and the two random segments
+answer two different questions:
+
+- **`<installId>` — which installation.** One per machine, minted on first start into
+  `<dsh home>/mcp/relay-install.json`, and the same in every profile's address because the Worker keys one
+  Durable Object by it. That is what makes one public relay safe for everybody: profiles are named by their
+  owner, so without it two people with a profile called `work` would ask for the same public path. Each
+  installation therefore has its own address space, its own bridge socket and its own tool surface. It is a
+  routing key, not a secret, and it does not change when you add a profile.
+- **`<profileId>` — which profile.** A readable slug from the name plus eight random characters
+  (`work-k3f9qd2m`), drawn fresh for every profile from `crypto.randomBytes` — no seed, no counter, nothing
+  shared. The slug keeps the address legible in a log; the tail means a path cannot be guessed or walked.
+  Renaming a profile keeps its id, so its address is fixed for its life; creating a profile always mints a
+  new one, even under a name that was used before.
+
+Neither segment authorizes anything: the bearer is the only thing that does. Unguessable paths just remove
+an entire class of probing from the outside.
 
 Bearers are minted on first start and stored `0600`; rotate by editing the endpoint file or with **New
 token** on the settings page (the token is re-read per request, so no restart is needed).
@@ -309,7 +320,7 @@ that profile's access.
 
 Working: bearer-gated endpoint, profile Sessions with resume, turn mode, a composer that is closed for
 Relay chats, per-profile access with the escalation ladder stated to the remote agent, profile
-management from Settings, one public path per profile, per-profile exclusions, 76 tests.
+management from Settings, one public path per profile, per-profile exclusions, 77 tests.
 
 Not built yet: the model-picker marker, and removing Archive / Fork / Rename from a Relay chat's sidebar
 menu — those are built-in `ui-workspace` contributions a plugin cannot take away.

@@ -36,13 +36,6 @@ window.__ModuleLoader__.load({
     /** Position of our settings page among the shipped ones (General 0, Models 10, Plugins 60). */
     const SETTINGS_ORDER = 40
 
-    /**
-     * Shown inside the inert composer. It is a placeholder, so it must fit on
-     * one line without truncation — the chat title and the recorded turns carry
-     * the rest of the story.
-     */
-    const REASON = 'Driven by a remote agent — typing reaches nobody.'
-
     const EN = {
       sectionTitle: 'Relay MCP',
       lead: 'A Relay profile is a chat in a workspace you choose, driven by an agent on the other end of an MCP endpoint. The Harness runs the tools, so your approvals, sandbox and workspace still apply.',
@@ -76,6 +69,9 @@ window.__ModuleLoader__.load({
       notPublishedHint: 'Reachable only on this machine. Set publicUrl in this plugin’s config to publish an address a remote agent can use.',
       tokenWarning: 'Anyone holding this token can use this profile’s tools on this machine.',
       rotate: 'New token',
+      // Shown inside the inert composer. A placeholder, so it fits on one line —
+      // the chat title and the recorded turns carry the rest of the story.
+      composerReason: 'Driven by a remote agent — typing reaches nobody.',
     }
 
     const ZH = {
@@ -111,6 +107,7 @@ window.__ModuleLoader__.load({
       notPublishedHint: '仅能在本机访问。在此插件配置中设置 publicUrl 以发布远程代理可用的地址。',
       tokenWarning: '任何持有此令牌的人都可以在本机使用此配置的工具。',
       rotate: '新令牌',
+      composerReason: '由远程代理驱动 — 在此输入无人接收。',
     }
 
     /** Styles are rendered as part of the tree, so unmounting takes them with it. */
@@ -217,34 +214,39 @@ window.__ModuleLoader__.load({
 
     // ── Job 1: the composer of a Relay chat ────────────────────────────────
 
-    function installComposerBlock(ctx) {
+    function installComposerBlock(ctx, t, locale) {
       const blocks = service(ctx, 'conversation')?.blocks
       if (typeof blocks?.set !== 'function') {
         console.error('[relay-mcp] no composer block registry; the Relay composer stays editable')
         return
       }
       const sessions = service(ctx, 'sessions')
-      /** Sessions this plugin has already blocked, so the list can be re-read freely. */
-      const blocked = new Set()
+      /**
+       * Session id → the reason string currently set on it. Keeping the text
+       * (not just the id) is what lets a language switch update the placeholder:
+       * the registry skips a write that would not change the block.
+       */
+      const blocked = new Map()
 
       const sync = () => {
+        const reason = t('composerReason')
         const state = sessions?.list?.getSnapshot?.()
         const ids = state?.ids ?? []
         const present = new Set()
         for (const id of ids) {
           if (typeof id !== 'string' || !id.startsWith(SESSION_PREFIX)) continue
           present.add(id)
-          if (blocked.has(id)) continue
-          blocked.add(id)
+          if (blocked.get(id) === reason) continue
           try {
-            blocks.set(id, { reason: REASON })
+            blocks.set(id, { reason })
+            blocked.set(id, reason)
           } catch (error) {
             blocked.delete(id)
             console.error('[relay-mcp] cannot block the composer', error)
           }
         }
         // A profile that went away leaves nothing behind.
-        for (const id of [...blocked]) {
+        for (const id of [...blocked.keys()]) {
           if (present.has(id)) continue
           blocked.delete(id)
           try { blocks.set(id, undefined) } catch { /* already released */ }
@@ -254,8 +256,10 @@ window.__ModuleLoader__.load({
 
       ctx.effect(() => {
         const stop = sessions?.list?.subscribe?.(sync)
+        // The placeholder is text, so it has to follow the active language.
+        const stopLocale = locale?.subscribe?.(sync)
         sync()
-        return () => { stop?.() }
+        return () => { stop?.(); stopLocale?.() }
       }, 'relay-mcp: composer block')
     }
 
@@ -391,6 +395,18 @@ window.__ModuleLoader__.load({
       const [confirming, setConfirming] = React.useState(null)
       const [revealed, setRevealed] = React.useState(null)
       const [copied, setCopied] = React.useState(null)
+
+      // Every string is resolved through `t` at render time, so following the
+      // app's language is just a re-render: subscribe to the locale snapshot and
+      // re-read it. Without a locale service this is the constant 0.
+      const localeFace = props.locale
+      React.useSyncExternalStore(
+        React.useCallback((onChange) => {
+          const stop = localeFace?.subscribe?.(onChange)
+          return typeof stop === 'function' ? stop : () => {}
+        }, [localeFace]),
+        React.useCallback(() => localeFace?.getSnapshot?.()?.revision ?? 0, [localeFace]),
+      )
 
       const load = React.useCallback(async () => {
         try {
@@ -620,35 +636,14 @@ window.__ModuleLoader__.load({
      * entry is installed again. Text goes through the Client locale service;
      * without it the English dictionary is still a complete page.
      */
-    function installSettingsPage(ctx) {
+    function installSettingsPage(ctx, t, locale) {
       const slots = service(ctx, 'slots')
       if (typeof slots?.inject !== 'function' || typeof slots?.register !== 'function') return
 
-      // Text goes through the Client locale service; without it the English
-      // dictionary is still a complete page.
-      const locale = service(ctx, 'locale')
-      if (typeof locale?.register === 'function') {
-        ctx.effect(() => locale.register(NAMESPACE, { en: EN, zh: ZH }), 'relay-mcp: locale')
-      }
-      let translate
-      try {
-        translate = typeof locale?.bind === 'function' ? locale.bind(NAMESPACE) : undefined
-      } catch {
-        translate = undefined
-      }
-      const t = (key) => {
-        if (typeof translate === 'function') {
-          try {
-            const text = translate(key)
-            if (typeof text === 'string' && text !== '') return text
-          } catch { /* fall through to the built-in dictionary */ }
-        }
-        return EN[key] ?? key
-      }
-
       // Built once: the slot re-reads it on each projection, and these are plain
-      // functions, so there is nothing to invalidate.
-      const injected = { t }
+      // functions, so there is nothing to invalidate. The locale snapshot rides
+      // along so the page can re-render when the language changes.
+      const injected = { t, ...(typeof locale?.subscribe === 'function' ? { locale } : {}) }
 
       ctx.effect(() => slots.inject('settings.section', () => slots.register({
         name: 'settings.section',
@@ -670,10 +665,46 @@ window.__ModuleLoader__.load({
      */
     exports.inject = ['sessions', 'conversation', 'slots']
 
+    /**
+     * The page's text, resolved through the Host's own locale service.
+     *
+     * `bind` reads the active language at call time, so this follows the app —
+     * whatever the user (or their browser) chose in Settings → Language — with
+     * the built-in English dictionary as the floor when no locale service is
+     * composed at all.
+     */
+    function makeTranslator(locale) {
+      let translate
+      try {
+        translate = typeof locale?.bind === 'function' ? locale.bind(NAMESPACE) : undefined
+      } catch {
+        translate = undefined
+      }
+      return (key) => {
+        if (typeof translate === 'function') {
+          try {
+            const text = translate(key)
+            if (typeof text === 'string' && text !== '' && text !== key) return text
+          } catch { /* fall through to the built-in dictionary */ }
+        }
+        return EN[key] ?? key
+      }
+    }
+
+    /** Register both baseline dictionaries, then hand the translators to the two jobs. */
+    function installLocale(ctx) {
+      const locale = service(ctx, 'locale')
+      if (typeof locale?.register === 'function') {
+        ctx.effect(() => locale.register(NAMESPACE, { en: EN, zh: ZH }), 'relay-mcp: locale')
+      }
+      return { locale, t: makeTranslator(locale) }
+    }
+
     /** @param {import('@deepseek-ai/cordis').Context} ctx - browser context. */
     exports.apply = function apply(ctx) {
-      installComposerBlock(ctx)
-      installSettingsPage(ctx)
+      const { locale, t } = installLocale(ctx)
+      installComposerBlock(ctx, t, locale)
+      installSettingsPage(ctx, t, locale)
     }
 
     return module.exports

@@ -20,7 +20,7 @@
  */
 
 import { sessionIdFor } from './relay-harness.mjs'
-import { profileIdFor, requireName, requireWorkspace, validateConfig } from './relay-config.mjs'
+import { mintProfileId, requireName, requireWorkspace, validateConfig } from './relay-config.mjs'
 
 /** Prefix the settings page calls; the method name is appended to it. */
 export const API_PREFIX = '/relay/api'
@@ -213,7 +213,8 @@ export function installSettings(hooks) {
       }
       const access = accessOf(payload)
       const profiles = hooks.config().profiles
-      const id = profileIdFor(name, profiles.map((profile) => profile.id))
+      // A random tail, not the name alone: the id is part of the public path.
+      const id = mintProfileId(name, profiles.map((profile) => profile.id))
       const profile = { id, name, cwd, ...(typeof access === 'string' ? { access } : {}) }
       return await commit([...profiles, profile])
     },

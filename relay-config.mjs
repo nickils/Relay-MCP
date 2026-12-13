@@ -10,6 +10,7 @@
  * module only decides whether a candidate is allowed to be saved.
  */
 
+import { randomBytes } from 'node:crypto'
 import { isAbsolute } from 'node:path'
 
 /**
@@ -20,6 +21,18 @@ export const PROFILE_ID = /^[a-z0-9][a-z0-9_-]*$/i
 
 /** Longest profile name this plugin will store without making the sidebar ugly. */
 export const NAME_MAX = 64
+
+/**
+ * Length of the unguessable tail every new profile id carries.
+ *
+ * A profile's id is part of its public path, and it used to be derived from the
+ * name alone — so `/relay/work` was guessable, and two people who both named a
+ * profile "work" would present the same path on their own bridges. The bearer is
+ * what actually authorizes a call, but a path that cannot be guessed removes an
+ * entire class of probing from the outside.
+ */
+const PROFILE_TAIL = 8
+const TAIL_ALPHABET = 'abcdefghijklmnopqrstuvwxyz0123456789'
 
 /**
  * The only addresses this endpoint may listen on.
@@ -128,6 +141,34 @@ export function profileIdFor(name, taken = []) {
     if (!used.has(candidate)) return candidate
   }
   throw new Error(`relay-mcp: cannot derive a free profile id from ${JSON.stringify(name)}`)
+}
+
+/**
+ * Mint a profile id: the readable slug from the name, plus random characters.
+ *
+ * The slug keeps the address recognizable in a log or a config file; the tail is
+ * what makes it unguessable. It is drawn from `crypto.randomBytes`, so there is
+ * no seed, no counter and no shared state between installations.
+ *
+ * @param {string} name what the user called the profile
+ * @param {Iterable<string>} [taken] ids already in the config
+ * @returns {string}
+ */
+export function mintProfileId(name, taken = []) {
+  const used = new Set(taken)
+  const slug = profileIdFor(name).slice(0, PROFILE_TAIL * 3)
+  for (;;) {
+    const id = `${slug}-${randomTail()}`
+    if (!used.has(id)) return id
+  }
+}
+
+/** Random characters, uniform enough for a path segment. */
+function randomTail() {
+  const bytes = randomBytes(PROFILE_TAIL)
+  let tail = ''
+  for (const byte of bytes) tail += TAIL_ALPHABET[byte % TAIL_ALPHABET.length]
+  return tail
 }
 
 /**

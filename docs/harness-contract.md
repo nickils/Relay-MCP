@@ -68,7 +68,7 @@ naming, the grouping, or the settings page.
 |---|---|
 | `slots.inject('settings.section', …)` + `slots.register` | Settings → Relay MCP |
 | `ctx.conversation.blocks.set(sessionId, …)` | make a Relay chat's composer inert (the approval card still takes its place) |
-| `ctx.get('locale')` | English and Chinese copy; English is built in |
+| `ctx.get('locale')` | page copy in the app's active language (`bind` reads it per call, and the page re-renders off `getSnapshot`/`subscribe`); `en` + `zh` are registered, anything else falls back to the built-in English |
 | `ctx.get('uiWorkspace').pickDirectory()` | the folder picker, when the Host offers one |
 
 The page's markup and styling use the app's own theme tokens (`--dsw-alias-*`, `--dsw-radius-*`) and

@@ -204,9 +204,24 @@ describe('settings API', () => {
     const { body } = await call(route, 'create', { name: 'Second agent', cwd: 'C:\\work\\two', access: 'workspace-write' })
     assert.equal(body.ok, true)
     assert.equal(saved.length, 1)
-    assert.deepEqual(saved[0].map((profile) => profile.id), ['main', 'second-agent'])
+    assert.equal(saved[0][0].id, 'main', 'an existing profile keeps its id')
     assert.equal(saved[0][1].cwd, 'C:\\work\\two')
-    assert.deepEqual(body.value.profiles.map((profile) => profile.id), ['main', 'second-agent'])
+    // The new id is readable but not derivable: the address carries a random tail.
+    assert.match(saved[0][1].id, /^second-agent-[a-z0-9]{8}$/)
+    assert.deepEqual(body.value.profiles.map((profile) => profile.id), saved[0].map((profile) => profile.id))
+  })
+
+  it('gives every new profile a different random address', async () => {
+    const ids = new Set()
+    for (let index = 0; index < 5; index += 1) {
+      const { route } = mount({
+        workspaces: () => [{ id: 'ws-1', title: 'work', path: 'C:\\work' }],
+      })
+      const { body } = await call(route, 'create', { name: 'Same name', cwd: 'C:\\work' })
+      ids.add(body.value.profiles.at(-1).id)
+    }
+    assert.equal(ids.size, 5, 'same name, five different ids')
+    for (const id of ids) assert.match(id, /^same-name-[a-z0-9]{8}$/)
   })
 
   it('refuses to put a profile in a folder that is not a workspace', async () => {
