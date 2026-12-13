@@ -317,8 +317,12 @@ menu — those are built-in `ui-workspace` contributions a plugin cannot take aw
 ## Development
 
 ```powershell
-npm test                       # node --test, no runtime dependencies
+npm test                       # node --test test/index.mjs, no runtime dependencies
 ```
+
+A new test file is imported from `test/index.mjs`. That index exists because `node --test` takes a
+**glob** on Node 22+ and a **directory** on Node 20, and neither accepts the other — the explicit entry
+point runs the same suite on both, and on CI.
 
 Two tools inspect a persisted Session log, which is where a Relay chat's own record lives:
 

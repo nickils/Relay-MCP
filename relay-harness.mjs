@@ -102,10 +102,16 @@ const ESCALATION_NOTE = '\n\nRelayed profile: a sandbox refusal here is not alwa
   + 'Passing sandbox_permissions with a justification asks the human for that exact call; '
   + 'it does not widen the session.'
 
-const delay = (ms) => new Promise((resolve) => {
-  const timer = setTimeout(resolve, ms)
-  timer.unref?.()
-})
+/**
+ * Wait, while still counting as work.
+ *
+ * Deliberately *not* unref'd: this runs inside an in-flight resolve, and an
+ * unref'd timer lets an idle host decide the process has nothing to do and exit
+ * mid-retry — which is exactly what a test runner reports as "promise still
+ * pending but the event loop has resolved". The idle-close timer that ends a
+ * recorded burst is a different case and stays unref'd.
+ */
+const delay = (ms) => new Promise((resolve) => { setTimeout(resolve, ms) })
 
 /**
  * Whether a resume failure means "another Agent still owns this Session", which
