@@ -71,6 +71,10 @@ export function createRelayServer(options) {
     const { id, method, params } = message
     switch (method) {
       case 'initialize':
+        // Counted so an operator can tell whether a remote client has actually
+        // reopened its connection — `instructions` are delivered once per
+        // handshake, so a client that never re-initializes never sees a change.
+        route.handshakes += 1
         return {
           jsonrpc: '2.0', id,
           result: {
@@ -129,6 +133,7 @@ export function createRelayServer(options) {
       // shows zero rather than failing the whole report.
       const profiles = await Promise.all([...routes.values()].map(async (route) => ({
         path: route.path,
+        handshakes: route.handshakes,
         calls: route.calls,
         inFlight: route.inFlight,
         tools: (await route.bridge.listTools().catch(() => [])).length,
@@ -227,7 +232,14 @@ function normalizeRoutes(options) {
       throw new Error(`relay route ${route.path} needs a bridge with listTools() and callTool()`)
     }
     if (routes.has(route.path)) throw new Error(`duplicate relay route ${route.path}`)
-    routes.set(route.path, { path: route.path, readToken: route.readToken, bridge: route.bridge, calls: 0, inFlight: 0 })
+    routes.set(route.path, {
+      path: route.path,
+      readToken: route.readToken,
+      bridge: route.bridge,
+      calls: 0,
+      inFlight: 0,
+      handshakes: 0,
+    })
   }
   if (routes.size === 0) throw new Error('createRelayServer needs at least one route')
   return routes

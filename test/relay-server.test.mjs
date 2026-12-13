@@ -119,6 +119,9 @@ describe('relay-server', () => {
     assert.equal(health.profiles.length, 1)
     assert.equal(health.profiles[0].path, PATH)
     assert.equal(health.profiles[0].tools, 2)
+    // Initialize ran earlier in this suite; the counter is how an operator sees
+    // whether a remote client has reopened its connection since a change.
+    assert.ok(health.profiles[0].handshakes >= 1)
   })
 
   it('serves several profiles on one port, each with its own bearer', async () => {
