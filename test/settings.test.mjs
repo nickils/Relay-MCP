@@ -159,6 +159,16 @@ describe('profile configuration rules', () => {
     )
     assert.throws(() => validateConfig({ publicUrl: 'relay.example', profiles: [] }), /must be an http\(s\) URL/)
   })
+
+  it('refuses to listen anywhere but loopback', () => {
+    // The endpoint authenticates with a bearer and is meant to be reached through
+    // a bridge, so binding a network interface would publish every profile.
+    assert.equal(validateConfig({ host: '::1', profiles: [] }).host, '::1')
+    assert.equal(validateConfig({ profiles: [] }).host, '127.0.0.1')
+    assert.throws(() => validateConfig({ host: '0.0.0.0', profiles: [] }), /loopback address/)
+    assert.throws(() => validateConfig({ host: '192.168.1.10', profiles: [] }), /loopback address/)
+    assert.throws(() => validateConfig({ host: 'relay.example', profiles: [] }), /loopback address/)
+  })
 })
 
 describe('settings API', () => {
@@ -185,13 +195,26 @@ describe('settings API', () => {
   })
 
   it('creates a profile with a derived id and saves the whole list', async () => {
-    const { route, saved } = mount()
+    const { route, saved } = mount({
+      workspaces: () => [
+        { id: 'ws-1', title: 'work', path: 'C:\\work' },
+        { id: 'ws-2', title: 'two', path: 'C:\\work\\two' },
+      ],
+    })
     const { body } = await call(route, 'create', { name: 'Second agent', cwd: 'C:\\work\\two', access: 'workspace-write' })
     assert.equal(body.ok, true)
     assert.equal(saved.length, 1)
     assert.deepEqual(saved[0].map((profile) => profile.id), ['main', 'second-agent'])
     assert.equal(saved[0][1].cwd, 'C:\\work\\two')
     assert.deepEqual(body.value.profiles.map((profile) => profile.id), ['main', 'second-agent'])
+  })
+
+  it('refuses to put a profile in a folder that is not a workspace', async () => {
+    const { route, saved } = mount()
+    const { body } = await call(route, 'create', { name: 'Stray', cwd: 'C:\\elsewhere' })
+    assert.equal(body.ok, false)
+    assert.match(body.error.message, /cannot create one/)
+    assert.equal(saved.length, 0, 'a refused create must not write anything')
   })
 
   it('hands the page the published address, and says when a profile is not published', async () => {
@@ -227,7 +250,7 @@ describe('settings API', () => {
 
   it('refuses an access level this Harness does not offer', async () => {
     const { route } = mount()
-    const { status, body } = await call(route, 'create', { name: 'x', cwd: 'C:\\x', access: 'root' })
+    const { status, body } = await call(route, 'create', { name: 'x', cwd: 'C:\\work', access: 'root' })
     assert.equal(status, 400)
     assert.match(body.error.message, /not an access level/)
   })

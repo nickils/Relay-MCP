@@ -1,7 +1,7 @@
 {
   "name": "relay-mcp",
   "version": "1.0.0",
-  "description": "Expose a DeepSeek Harness profile's tools over MCP, behind a per-profile bearer",
+  "description": "Expose a DeepSeek Harness profile's tools to a remote MCP agent; the Harness still runs every call, so sandbox, approvals and workspace apply",
   "type": "module",
   "main": "./index.js",
   "license": "MIT",
@@ -26,6 +26,8 @@
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
+    "./icon": "./icon.svg",
+    "./locale/*.json": "./locale/*.json",
     "./harness": "./relay-harness.mjs",
     "./server": "./relay-server.mjs",
     "./config": "./relay-config.mjs",
@@ -35,6 +37,8 @@
   "files": [
     "index.js",
     "client.js",
+    "icon.svg",
+    "locale/*.json",
     "relay-harness.mjs",
     "relay-server.mjs",
     "relay-config.mjs",

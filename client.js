@@ -52,8 +52,8 @@ window.__ModuleLoader__.load({
       name: 'Name',
       nameHint: 'What the chat is called in its workspace.',
       workspace: 'Workspace',
-      workspaceHint: 'Where the chat appears in the sidebar.',
-      browse: 'Choose folder…',
+      workspaceHint: 'Choose a workspace',
+      noWorkspace: 'There is no workspace to put a profile in yet. Create one in the sidebar first — a Relay profile is a chat inside a workspace, and it cannot invent one.',
       access: 'Access',
       accessDefault: 'This Harness default',
       create: 'Create profile',
@@ -87,8 +87,8 @@ window.__ModuleLoader__.load({
       name: '名称',
       nameHint: '会话在工作区中显示的名字。',
       workspace: '工作区',
-      workspaceHint: '会话在侧边栏中出现的位置。',
-      browse: '选择文件夹…',
+      workspaceHint: '选择工作区',
+      noWorkspace: '还没有可放置配置的工作区。请先在侧边栏创建，中继配置本身不会创建工作区。',
       access: '权限',
       accessDefault: '使用此 Harness 的默认值',
       create: '创建配置',
@@ -402,7 +402,9 @@ window.__ModuleLoader__.load({
           setDraft((current) => ({
             name: current.name,
             cwd: current.cwd !== '' ? current.cwd : (value.workspaces[0]?.path ?? ''),
-            access: current.access !== '' ? current.access : (value.presets[0]?.value ?? ''),
+            // The Harness decides what a new profile runs under unless the user
+            // picks something; a preset chosen here would silently override it.
+            access: current.access,
           }))
         } catch (failure) {
           setError(messageOf(failure))
@@ -475,7 +477,7 @@ window.__ModuleLoader__.load({
       const create = async (event) => {
         if (event !== undefined && typeof event.preventDefault === 'function') event.preventDefault()
         const ok = await mutate('create', { name: draft.name, cwd: draft.cwd, access: draft.access }, t('created'))
-        if (ok) setDraft({ name: '', cwd: state.workspaces[0]?.path ?? '', access: state.presets[0]?.value ?? '' })
+        if (ok) setDraft({ name: '', cwd: state.workspaces[0]?.path ?? '', access: '' })
       }
 
       const page = {
@@ -528,8 +530,6 @@ window.__ModuleLoader__.load({
         },
       }
 
-      const pickedWorkspaceIsListed = state.workspaces.some((workspace) => workspace.path === draft.cwd)
-
       return h('section', { className: 'relay-page' },
         h('style', null, CSS),
         h('div', { className: 'relay-head' },
@@ -562,14 +562,17 @@ window.__ModuleLoader__.load({
                   onChange: (event) => setDraft({ ...draft, name: event.target.value }),
                 }),
               ),
+              // Only workspaces that already exist: the profile becomes a chat in
+              // one, and a directory picked here would be a workspace with no chat
+              // list, no title and no identity of its own.
               h(FieldRow, {
                 label: t('workspace'),
-                hint: pickedWorkspaceIsListed ? t('workspaceHint') : draft.cwd,
+                hint: state.workspaces.length === 0 ? t('noWorkspace') : draft.cwd,
               },
                 h('select', {
                   className: 'relay-select',
-                  value: pickedWorkspaceIsListed ? draft.cwd : '',
-                  disabled: busy || !state.writable,
+                  value: draft.cwd,
+                  disabled: busy || !state.writable || state.workspaces.length === 0,
                   'aria-label': t('workspace'),
                   onChange: (event) => setDraft({ ...draft, cwd: event.target.value }),
                 },
@@ -577,15 +580,6 @@ window.__ModuleLoader__.load({
                   state.workspaces.map((workspace) => h('option', { key: workspace.id, value: workspace.path },
                     workspace.title === '' ? workspace.path : `${workspace.title} — ${workspace.path}`)),
                 ),
-                props.pickDirectory === undefined ? null : h('button', {
-                  type: 'button',
-                  className: 'relay-button',
-                  disabled: busy || !state.writable,
-                  onClick: async () => {
-                    const picked = await props.pickDirectory()
-                    if (typeof picked === 'string' && picked !== '') setDraft({ ...draft, cwd: picked })
-                  },
-                }, t('browse')),
               ),
               h(FieldRow, { label: t('access') },
                 h('select', {
@@ -652,16 +646,9 @@ window.__ModuleLoader__.load({
         return EN[key] ?? key
       }
 
-      const uiWorkspace = service(ctx, 'uiWorkspace')
-      const pickDirectory = typeof uiWorkspace?.pickDirectory === 'function'
-        ? async () => {
-          try { return await uiWorkspace.pickDirectory() } catch { return null }
-        }
-        : undefined
-
       // Built once: the slot re-reads it on each projection, and these are plain
       // functions, so there is nothing to invalidate.
-      const injected = { t, ...(pickDirectory === undefined ? {} : { pickDirectory }) }
+      const injected = { t }
 
       ctx.effect(() => slots.inject('settings.section', () => slots.register({
         name: 'settings.section',
@@ -678,9 +665,8 @@ window.__ModuleLoader__.load({
      * The two services both jobs are built on: `sessions` drives the composer
      * block, `conversation` owns the block registry, and `slots` is what a
      * settings page is. Declaring them keeps the proven property-access path.
-     * `locale` and `uiWorkspace` stay optional and are read through `ctx.get`,
-     * so a Host that lacks them loses a language and a folder picker, not the
-     * page.
+     * `locale` stays optional and is read through `ctx.get`, so a Host that
+     * lacks it loses a language, not the page.
      */
     exports.inject = ['sessions', 'conversation', 'slots']
 

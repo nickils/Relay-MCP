@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36" role="img" aria-label="Relay MCP">
+  <!-- Two ends exchanging a request: a dot on each side, one outbound curve and
+       one returning curve between them. Drawn on a transparent canvas; the panel
+       owns the tile behind it. -->
+  <circle cx="8.6" cy="18" r="3.4" fill="#4D6BFE" />
+  <circle cx="27.4" cy="18" r="3.4" fill="#4D6BFE" />
+  <path d="M12.4 13.9c6.2 0 5 8.2 11.2 8.2" fill="none" stroke="#4D6BFE" stroke-width="2.3" stroke-linecap="round" />
+  <path d="M23.6 13.9c-6.2 0-5 8.2-11.2 8.2" fill="none" stroke="#93A6FF" stroke-width="2.3" stroke-linecap="round" />
+</svg>

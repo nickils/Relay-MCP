@@ -22,6 +22,16 @@ export const PROFILE_ID = /^[a-z0-9][a-z0-9_-]*$/i
 export const NAME_MAX = 64
 
 /**
+ * The only addresses this endpoint may listen on.
+ *
+ * It authenticates with a bearer in a header and is meant to be reached through
+ * a reverse bridge, so binding a network interface would publish every profile
+ * to the local network — and on a machine behind a router, to whatever the
+ * router forwards. The public path is the Worker's job, not this listener's.
+ */
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '0:0:0:0:0:0:0:1'])
+
+/**
  * Check a whole config object and return it in the shape `apply` works with.
  * Throws with a message that names the offending profile: these strings reach a
  * settings form, so they say what to fix rather than what went wrong inside.
@@ -60,7 +70,14 @@ export function validateConfig(config) {
       throw new Error(`relay-mcp: profile ${profile.id} has an empty access preset`)
     }
   }
-  return { port, profiles, host: config.host ?? '127.0.0.1', publicUrl: publicUrlOf(config.publicUrl) }
+  const host = config.host ?? '127.0.0.1'
+  if (typeof host !== 'string' || !LOOPBACK_HOSTS.has(host)) {
+    throw new Error(
+      `relay-mcp: host must be a loopback address (127.0.0.1 or ::1), got ${JSON.stringify(config.host)} — `
+      + 'this endpoint carries a bearer and must not listen on a network interface',
+    )
+  }
+  return { port, profiles, host, publicUrl: publicUrlOf(config.publicUrl) }
 }
 
 /**

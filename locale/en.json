@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Relay MCP",
+    "description": "Expose this profile's tools to a remote MCP agent. The agent plans and calls tools; the Harness runs them, so your sandbox, approvals and workspace still apply. Reach it on loopback, or publish it through the included reverse bridge."
+  }
+}

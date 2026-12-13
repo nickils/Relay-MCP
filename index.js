@@ -292,7 +292,9 @@ export function apply(ctx, config) {
     let disposed = false
 
     void (async () => {
-      mkdirSync(endpointDir, { recursive: true })
+      // The directory holds one bearer per profile; keep it private on any Host
+      // that honours POSIX modes (Windows ignores this, and the files are 0600).
+      mkdirSync(endpointDir, { recursive: true, mode: 0o700 })
 
       // Every profile shares one listener: a profile's public path must not move
       // because another profile was added or removed above it in the list.

@@ -1,11 +1,30 @@
 # Relay MCP
 
-Relay a **DeepSeek Harness profile** to any agent that speaks MCP — Claude on the web, Codex, another
-Harness. The remote agent gets your Harness's own tool registry (shell, files, search, jobs): it thinks,
-your Harness acts.
+[![CI](https://github.com/nickils/Relay-MCP/actions/workflows/test.yml/badge.svg)](https://github.com/nickils/Relay-MCP/actions/workflows/test.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![DeepSeek Harness](https://img.shields.io/badge/DeepSeek%20Harness-0.3.0--rc.1-4d6bfe)](https://github.com/deepseek-ai/deepseek-harness)
+[![Engine](https://img.shields.io/badge/node-%E2%89%A520.3-3c873a.svg)](package.json)
 
-Not a chat bridge and not a model. No prompt ever runs on this side, and no model turn is generated here:
-the remote agent is the only one thinking.
+**Give a remote agent your Harness's tools — not your machine's trust.** Relay exposes a DeepSeek
+Harness profile over MCP, so an agent that lives somewhere else (Claude on the web, Codex, another
+Harness) can use your shell, files, search and jobs while every call still runs through your sandbox,
+your approvals and your workspace.
+
+The remote agent thinks; the Harness acts. Nothing is proxied past `ctx.tools.execute`, and no model
+turn, message or prompt is ever generated on this side.
+
+![Settings → Relay MCP](docs/settings.png)
+
+## What you get
+
+| | |
+|---|---|
+| **Your tools, their agent** | The remote agent sees the profile's real tool registry — the same `pwsh`, `read`, `write`, `web_search`, whatever the preset mounts — and calls them over MCP. Nothing is wrapped, reimplemented or simulated. |
+| **One chat per profile** | Each profile is an ordinary Harness Session under the workspace you choose, so the sidebar shows what ran: turns, tool calls, results. It survives restarts. |
+| **A bearer per profile** | One listener, one path, one token per profile. A token that opens `work` cannot open `home`, and rotating one leaves the others alone. |
+| **Sandboxed by default** | `workspace-write` unless you say otherwise, and the endpoint's `initialize` tells the remote agent exactly that — including how to ask you for a one-shot escalation. |
+| **A public address, without a tunnel** | Ship the included Cloudflare Worker + reverse bridge and hand out `<publicUrl>/<installId>/relay/<id>`. The connection is outbound, so no port forwarding and no hostname that changes after a reboot. |
+| **Nothing to build** | Plain ES modules. No bundler, no dependencies, no build step — and 76 tests. |
 
 ## Install
 
@@ -77,8 +96,8 @@ Making that Session a chat you can see takes two steps creation does not do for 
 
 Every profile is served by **one loopback listener** (one port, one path per profile), so a profile's
 address never moves because another profile was added or removed above it in the list. That path is what a
-public relay forwards, which is why the address you give a remote agent — `<publicUrl>/relay/<id>` — is the
-same one this plugin serves locally.
+public relay forwards, so the path a remote agent uses is the same one this plugin serves locally; only the
+`<installId>` segment in front of it belongs to the transport.
 
 ## Configuration
 
@@ -104,13 +123,19 @@ same one this plugin serves locally.
 A profile has no default workspace. That chat has to appear somewhere you chose, so `cwd` is a required
 field and an omission is a startup error, not a guess.
 
+A profile also cannot *create* a workspace. `cwd` has to be a directory the Harness already lists as a
+workspace: Settings offers exactly that list, and the Host refuses a create for anything else. That is
+deliberate — a workspace with a single chat nobody can browse to is not a workspace, it is a stray row.
+
 Writing YAML is the durable form of this, not the only way to it: **Settings → Relay MCP** creates, renames
 and removes profiles and writes the same list back through the config editor. Use the file for fields the
 page does not show (`exclude`, `turnMode`, `turnIdleMs`, a hand-picked `title`).
 
-`port` is the single loopback port all profiles share. `publicUrl` is the https origin a public relay
-publishes it under. Leave it out and the settings page shows the loopback address and says the profile is
-only reachable on this machine — it never displays an address nobody can reach.
+`port` is the single loopback port all profiles share, and `host` is a loopback address — `127.0.0.1` or
+`::1`, and nothing else: a wider bind is refused at startup, because this listener authenticates with
+bearers and the public path is the bridge's job. `publicUrl` is the https origin a public relay publishes
+it under. Leave it out and the settings page shows the loopback address and says the profile is only
+reachable on this machine — it never displays an address nobody can reach.
 
 A published profile's address is `<publicUrl>/<installId>/relay/<id>`. The **install id** is a random
 segment minted on first start into `<dsh home>/mcp/relay-install.json`, and it is what makes one public
@@ -256,18 +281,34 @@ limits come from the Host rather than from this plugin:
 ## Security model
 
 - Listener binds `127.0.0.1` only. Publishing is the relay's job, not this plugin's.
+  `host` is validated as loopback and never merely defaulted, so a config edit cannot widen it.
 - One listener, one bearer per path: a token that belongs to another profile does not open this one.
-- Bearer compared in constant time before any protocol handling; nothing is answered unauthenticated.
-- `tools/call` only accepts names the registry **currently** lists — no stale names reach execution.
-- A tool call runs as the profile's Agent through `ctx.agents.withInitiator` + `agent.runMaintenance`, so
-  Harness keeps ownership of validation, approval, sandbox policy, workspace scope and logging.
-- A client disconnect aborts the in-flight call.
+- Bearers are 32 random bytes, compared by SHA-256 digest in constant time before any protocol handling;
+  nothing is answered unauthenticated. Nothing is ever logged.
+- `tools/call` only accepts names the registry **currently** lists — no stale names reach execution — and
+  only runs them through the profile's Agent (`withInitiator` + `runMaintenance`), so Harness keeps
+  ownership of validation, approval, sandbox policy, workspace scope and logging.
+- Bearer files are written `0600` in a `0700` directory, and the token is re-read per request, so a
+  rotation takes effect immediately and a stale token stops working.
+- The settings route is registered with `auth: 'required'`: the Host's carrier verifies the browser and
+  applies its source checks before the handler runs. It answers only to `POST`, only to its own method
+  names (own-property lookup, so prototype members are not callable), and caps request bodies at 64 KiB.
+- A profile cannot be created outside an existing workspace, so the settings API cannot be talked into
+  writing a config row for a directory the user never chose.
+- Request bodies on the MCP endpoint are capped at 8 MiB, a call is aborted when its client disconnects,
+  and a dispatched call always gets a closing log entry even if it throws.
+
+What the remote agent can *do* is the honest part of the model: it holds the profile's tool list, so it
+can run those tools. The protection is not that it is limited to "safe" tools — it is that every call is
+sandboxed, that leaving the sandbox needs your click on an approval card, and that the chat records what
+ran. Treat the bearer like a password for that profile, and treat the remote agent like a colleague with
+that profile's access.
 
 ## Current state
 
 Working: bearer-gated endpoint, profile Sessions with resume, turn mode, a composer that is closed for
 Relay chats, per-profile access with the escalation ladder stated to the remote agent, profile
-management from Settings, one public path per profile, per-profile exclusions, 74 tests.
+management from Settings, one public path per profile, per-profile exclusions, 76 tests.
 
 Not built yet: the model-picker marker, and removing Archive / Fork / Rename from a Relay chat's sidebar
 menu — those are built-in `ui-workspace` contributions a plugin cannot take away.

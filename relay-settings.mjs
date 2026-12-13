@@ -204,6 +204,13 @@ export function installSettings(hooks) {
       requireWritable()
       const name = rule(() => requireName(payload.name))
       const cwd = rule(() => requireWorkspace(payload.cwd))
+      // A profile is a chat in a workspace that exists; creating one for a folder
+      // nobody works in would make a workspace with a single unownable chat, so
+      // the form's list is the server's list too, not just a dropdown.
+      const known = hooks.workspaces().map((workspace) => workspace.path)
+      if (known.length > 0 && !known.includes(cwd)) {
+        throw badRequest('choose one of this Harness’s workspaces; a profile cannot create one')
+      }
       const access = accessOf(payload)
       const profiles = hooks.config().profiles
       const id = profileIdFor(name, profiles.map((profile) => profile.id))
