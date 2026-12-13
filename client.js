@@ -1,25 +1,40 @@
 /**
  * Relay MCP — browser half.
  *
- * A Relay profile's chat is driven from the other end: the remote agent acts
- * through this Harness, so a draft typed here would be addressed to nobody. This
- * raises the conversation's own composer block for every Relay Session, which
- * makes the editor inert and shows the reason in it.
+ * Two independent jobs, each mounted only if its slot exists, so a Host that
+ * provides one and not the other still gets what it can:
  *
- * It deliberately does NOT replace the composer: the access selector, model
- * seat and context meter that live in that bar belong to the app and keep
- * working, and a Relay chat still needs its access control.
+ *   1. A Relay profile's chat is driven from the other end, so a draft typed
+ *      there would be addressed to nobody. Every Relay Session gets the
+ *      conversation's own composer block, which makes the editor inert and says
+ *      why. It deliberately does NOT replace the composer: the access selector,
+ *      model seat and context meter live in that bar, and a Relay chat still
+ *      needs its access control.
+ *
+ *   2. Settings → Relay MCP, the one place profiles are created, renamed and
+ *      removed. Saving is the Host's job (it owns the config editor); this page
+ *      only asks `/relay/api/<method>` and renders the answer.
  *
  * Written as a module-loader bundle by hand: no build step, no dependencies.
+ * Controls are our own markup styled with the app's theme tokens — Harness
+ * Client packages must not be required as modules.
  */
 window.__ModuleLoader__.load({
   id: 'relay-mcp',
   factory: (require) => {
     const module = { exports: {} }
     const exports = module.exports
+    const React = require('react')
+    const h = React.createElement
 
     /** Session ids this plugin owns; `sessionIdFor` in relay-harness.mjs sets the same prefix. */
     const SESSION_PREFIX = 'relay-'
+    /** Where the Host mounts the settings API. */
+    const API_PREFIX = '/relay/api'
+    /** Locale namespace for every string this page shows. */
+    const NAMESPACE = 'relay-mcp'
+    /** Position of our settings page among the shipped ones (General 0, Models 10, Plugins 60). */
+    const SETTINGS_ORDER = 40
 
     /**
      * Shown inside the inert composer. It is a placeholder, so it must fit on
@@ -28,23 +43,175 @@ window.__ModuleLoader__.load({
      */
     const REASON = 'Driven by a remote agent — typing reaches nobody.'
 
-    exports.name = 'relay-mcp-client'
-    exports.inject = ['sessions', 'conversation']
+    const EN = {
+      sectionTitle: 'Relay MCP',
+      lead: 'A Relay profile is a chat in a workspace you choose, driven by an agent on the other end of an MCP endpoint. The Harness runs the tools, so your approvals, sandbox and workspace still apply.',
+      profilesHeading: 'Profiles',
+      noProfiles: 'No profiles yet. Create one below.',
+      newHeading: 'New profile',
+      name: 'Name',
+      nameHint: 'What the chat is called in its workspace.',
+      workspace: 'Workspace',
+      workspaceHint: 'Where the chat appears in the sidebar.',
+      browse: 'Choose folder…',
+      access: 'Access',
+      accessDefault: 'This Harness default',
+      create: 'Create profile',
+      rename: 'Rename',
+      showToken: 'Show token',
+      hideToken: 'Hide token',
+      copy: 'Copy',
+      copied: 'Copied.',
+      remove: 'Remove',
+      confirmRemove: 'Remove this profile and archive its chat?',
+      cancel: 'Cancel',
+      save: 'Save',
+      notWritable: 'This Harness does not expose the config editor, so profiles cannot be changed here. Edit the plugin’s row in cordis.patch.yml instead.',
+      created: 'Profile created. It starts serving as soon as its chat exists.',
+      saved: 'Profile saved.',
+      removed: 'Profile removed. Its chat was archived.',
+      rotated: 'New token minted. The old one stops working immediately.',
+      serving: 'Serving',
+      notServing: 'Not serving',
+      tokenWarning: 'Anyone holding this token can use this profile’s tools on this machine.',
+      rotate: 'New token',
+    }
 
-    /** @param {import('@deepseek-ai/cordis').Context} ctx - browser context. */
-    exports.apply = function apply(ctx) {
-      let blocks
+    const ZH = {
+      sectionTitle: '中继 MCP',
+      lead: '一个中继配置就是工作区里的一个会话，由另一端通过 MCP 端点驱动的代理操作。工具由 Harness 执行，因此审批、沙箱和工作区限制依然生效。',
+      profilesHeading: '配置',
+      noProfiles: '还没有配置。在下方新建一个。',
+      newHeading: '新建配置',
+      name: '名称',
+      nameHint: '会话在工作区中显示的名字。',
+      workspace: '工作区',
+      workspaceHint: '会话在侧边栏中出现的位置。',
+      browse: '选择文件夹…',
+      access: '权限',
+      accessDefault: '使用此 Harness 的默认值',
+      create: '创建配置',
+      rename: '重命名',
+      showToken: '显示令牌',
+      hideToken: '隐藏令牌',
+      copy: '复制',
+      copied: '已复制。',
+      remove: '删除',
+      confirmRemove: '删除此配置并归档它的会话？',
+      cancel: '取消',
+      save: '保存',
+      notWritable: '此 Harness 未提供配置编辑器，无法在这里修改配置。请直接编辑 cordis.patch.yml 中该插件的一行。',
+      created: '配置已创建。会话建立后即刻开始服务。',
+      saved: '配置已保存。',
+      removed: '配置已删除，其会话已归档。',
+      rotated: '已生成新令牌，旧令牌立即失效。',
+      serving: '服务中',
+      notServing: '未服务',
+      tokenWarning: '任何持有此令牌的人都可以在本机使用此配置的工具。',
+      rotate: '新令牌',
+    }
+
+    /** Styles are rendered as part of the tree, so unmounting takes them with it. */
+    const CSS = `
+.relay-page { display:flex; flex-direction:column; gap:14px; color:var(--dsw-alias-label-primary); font-size:13px; line-height:1.5; }
+.relay-lead { margin:0; color:var(--dsw-alias-label-secondary); max-width:62ch; }
+.relay-heading { margin:6px 0 0; font-size:13px; font-weight:600; color:var(--dsw-alias-label-secondary); }
+.relay-list { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:8px; }
+.relay-card { border:1px solid var(--dsw-alias-border-l1); border-radius:10px; background:var(--dsw-alias-bg-layer-1); padding:12px 14px; display:flex; flex-direction:column; gap:10px; }
+.relay-card-head { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.relay-name { font-weight:600; font-size:14px; }
+.relay-dot { width:8px; height:8px; border-radius:50%; background:var(--dsw-alias-state-idle-primary); flex:none; }
+.relay-dot[data-state="on"] { background:var(--dsw-alias-state-success-primary); }
+.relay-dot[data-state="error"] { background:var(--dsw-alias-state-error-primary); }
+.relay-chip { font-size:11px; padding:1px 7px; border-radius:999px; border:1px solid var(--dsw-alias-border-l1); color:var(--dsw-alias-label-secondary); }
+.relay-meta { color:var(--dsw-alias-label-secondary); font-size:12px; word-break:break-all; }
+.relay-meta code { font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:11.5px; }
+.relay-error { color:var(--dsw-alias-state-error-primary); font-size:12px; margin:0; }
+.relay-notice { color:var(--dsw-alias-state-success-primary); font-size:12px; margin:0; }
+.relay-warn { color:var(--dsw-alias-state-warn-primary); font-size:12px; margin:0; max-width:62ch; }
+.relay-actions { display:flex; gap:8px; flex-wrap:wrap; }
+.relay-button { font:inherit; font-size:12.5px; padding:4px 11px; border-radius:8px; border:1px solid var(--dsw-alias-border-l2); background:transparent; color:var(--dsw-alias-label-primary); cursor:pointer; }
+.relay-button:hover:not(:disabled) { background:var(--dsw-alias-bg-layer-2); }
+.relay-button:disabled { opacity:.5; cursor:default; }
+.relay-button[data-variant="primary"] { background:var(--dsw-alias-brand-primary); border-color:var(--dsw-alias-brand-primary); color:var(--dsw-alias-bg-base); }
+.relay-button[data-variant="danger"] { color:var(--dsw-alias-state-error-primary); border-color:var(--dsw-alias-state-error-primary); }
+.relay-input, .relay-select { font:inherit; font-size:12.5px; padding:5px 9px; border-radius:8px; border:1px solid var(--dsw-alias-border-l1); background:var(--dsw-alias-bg-base); color:var(--dsw-alias-label-primary); min-width:0; }
+.relay-input:focus, .relay-select:focus { outline:2px solid var(--dsw-alias-brand-primary); outline-offset:-1px; }
+.relay-field { display:flex; flex-direction:column; gap:4px; }
+.relay-field > span { font-size:12px; color:var(--dsw-alias-label-secondary); }
+.relay-hint { font-size:11.5px; color:var(--dsw-alias-label-secondary); }
+.relay-form { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.4fr) minmax(0,.9fr) auto; gap:10px; align-items:end; }
+@media (max-width:720px) { .relay-form { grid-template-columns:1fr; } }
+.relay-workspace { display:flex; gap:6px; }
+.relay-workspace .relay-select, .relay-workspace .relay-input { flex:1; }
+.relay-token { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+.relay-token code { flex:1; min-width:0; word-break:break-all; font-size:11.5px; padding:5px 8px; border-radius:7px; background:var(--dsw-alias-bg-layer-2); }
+.relay-empty { color:var(--dsw-alias-label-secondary); margin:0; }
+`
+
+    /** Slots, locale and the folder picker are optional: a Host without them still gets the composer block. */
+    function service(ctx, name) {
       try {
-        blocks = ctx.conversation.blocks
+        const found = typeof ctx.get === 'function' ? ctx.get(name) : undefined
+        if (found !== undefined && found !== null) return found
+      } catch {
+        /* not registered under that name */
+      }
+      try {
+        return ctx[name]
+      } catch {
+        return undefined
+      }
+    }
+
+    const messageOf = (error) => (error instanceof Error ? error.message : String(error))
+
+    /** One refusal from the settings API, with the code kept so a refusal can be told from a broken pipe. */
+    class RelayApiError extends Error {
+      constructor(code, message) {
+        super(message)
+        this.code = code
+      }
+    }
+
+    /** One settings call, with the server's own refusal text kept intact. */
+    async function callApi(method, payload) {
+      let response
+      try {
+        response = await fetch(`${API_PREFIX}/${method}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(payload ?? {}),
+        })
       } catch (error) {
-        console.error('[relay-mcp] no composer block registry; the Relay composer stays editable', error)
+        throw new RelayApiError('network', messageOf(error))
+      }
+      let body
+      try {
+        body = await response.json()
+      } catch {
+        // A save restarts the plugin row, and the route answering this request
+        // can go away underneath it. That is a transport failure, not a refusal.
+        throw new RelayApiError('network', `the settings API answered ${response.status} without a body`)
+      }
+      if (body?.ok === true) return body.value
+      throw new RelayApiError(body?.error?.code ?? 'failed', body?.error?.message ?? `the settings API answered ${response.status}`)
+    }
+
+    // ── Job 1: the composer of a Relay chat ────────────────────────────────
+
+    function installComposerBlock(ctx) {
+      const blocks = service(ctx, 'conversation')?.blocks
+      if (typeof blocks?.set !== 'function') {
+        console.error('[relay-mcp] no composer block registry; the Relay composer stays editable')
         return
       }
+      const sessions = service(ctx, 'sessions')
       /** Sessions this plugin has already blocked, so the list can be re-read freely. */
       const blocked = new Set()
 
       const sync = () => {
-        const state = ctx.sessions?.list?.getSnapshot?.()
+        const state = sessions?.list?.getSnapshot?.()
         const ids = state?.ids ?? []
         const present = new Set()
         for (const id of ids) {
@@ -69,10 +236,384 @@ window.__ModuleLoader__.load({
       }
 
       ctx.effect(() => {
-        const stop = ctx.sessions.list.subscribe(sync)
+        const stop = sessions?.list?.subscribe?.(sync)
         sync()
         return () => { stop?.() }
-      })
+      }, 'relay-mcp: composer block')
+    }
+
+    // ── Job 2: Settings → Relay MCP ────────────────────────────────────────
+
+    /** One row of the profile list, with its inline editor. */
+    function ProfileCard(props) {
+      const { profile, page } = props
+      const { t, busy, editing, confirming, revealed } = page
+      const isEditing = editing?.id === profile.id
+      const isConfirming = confirming === profile.id
+      const token = revealed?.id === profile.id ? revealed.token : null
+      const status = profile.error !== null ? 'error' : profile.running ? 'on' : 'off'
+
+      return h('li', { className: 'relay-card' },
+        h('div', { className: 'relay-card-head' },
+          h('span', { className: 'relay-dot', 'data-state': status }),
+          h('span', { className: 'relay-name' }, profile.name),
+          h('span', { className: 'relay-chip' }, profile.access ?? t('accessDefault')),
+          h('span', { className: 'relay-chip' }, profile.running ? t('serving') : t('notServing')),
+        ),
+        isEditing
+          ? h('div', { className: 'relay-actions' },
+            h('input', {
+              className: 'relay-input',
+              value: editing.name,
+              autoFocus: true,
+              disabled: busy,
+              onChange: (event) => page.setEditing({ id: profile.id, name: event.target.value, access: editing.access }),
+              onKeyDown: (event) => {
+                if (event.key === 'Enter') page.saveEdit(profile)
+                if (event.key === 'Escape') page.setEditing(null)
+              },
+            }),
+            h('select', {
+              className: 'relay-select',
+              value: editing.access,
+              disabled: busy,
+              onChange: (event) => page.setEditing({ id: profile.id, name: editing.name, access: event.target.value }),
+            },
+              page.presets.map((preset) => h('option', { key: preset.value, value: preset.value }, preset.label)),
+              h('option', { key: '__default', value: '' }, t('accessDefault')),
+            ),
+            h('button', { type: 'button', className: 'relay-button', 'data-variant': 'primary', disabled: busy, onClick: () => page.saveEdit(profile) }, t('save')),
+            h('button', { type: 'button', className: 'relay-button', disabled: busy, onClick: () => page.setEditing(null) }, t('cancel')),
+          )
+          : h('div', { className: 'relay-meta' },
+            h('div', null, profile.cwd),
+            h('div', null, h('code', null, profile.sessionId), profile.url === null ? '' : ` · ${profile.url}`),
+          ),
+        profile.error === null ? null : h('p', { className: 'relay-error' }, profile.error),
+        token === null ? null : h('div', null,
+          h('div', { className: 'relay-token' },
+            h('code', null, token),
+            h('button', {
+              type: 'button',
+              className: 'relay-button',
+              onClick: () => page.copyToken(profile.id, token),
+            }, page.copied === profile.id ? t('copied') : t('copy')),
+            h('button', { type: 'button', className: 'relay-button', disabled: busy, onClick: () => page.rotate(profile) }, t('rotate')),
+            h('button', { type: 'button', className: 'relay-button', onClick: () => page.setRevealed(null) }, t('hideToken')),
+          ),
+          h('p', { className: 'relay-warn' }, t('tokenWarning')),
+        ),
+        isConfirming
+          ? h('div', { className: 'relay-actions' },
+            h('p', { className: 'relay-warn' }, t('confirmRemove')),
+            h('button', { type: 'button', className: 'relay-button', 'data-variant': 'danger', disabled: busy, onClick: () => page.remove(profile) }, t('remove')),
+            h('button', { type: 'button', className: 'relay-button', disabled: busy, onClick: () => page.setConfirming(null) }, t('cancel')),
+          )
+          : h('div', { className: 'relay-actions' },
+            h('button', {
+              type: 'button',
+              className: 'relay-button',
+              disabled: busy,
+              onClick: () => page.setEditing({ id: profile.id, name: profile.name, access: profile.access ?? '' }),
+            }, t('rename')),
+            h('button', {
+              type: 'button',
+              className: 'relay-button',
+              disabled: busy,
+              onClick: () => (token === null ? page.reveal(profile) : page.setRevealed(null)),
+            }, token === null ? t('showToken') : t('hideToken')),
+            h('button', {
+              type: 'button',
+              className: 'relay-button',
+              'data-variant': 'danger',
+              disabled: busy,
+              onClick: () => page.setConfirming(profile.id),
+            }, t('remove')),
+          ),
+      )
+    }
+
+    /** The whole page: the profile list, and a form that adds one. */
+    function RelaySettingsPage(props) {
+      const t = props.t
+      const [state, setState] = React.useState(null)
+      const [error, setError] = React.useState(null)
+      const [notice, setNotice] = React.useState(null)
+      const [busy, setBusy] = React.useState(false)
+      const [draft, setDraft] = React.useState({ name: '', cwd: '', access: '' })
+      const [editing, setEditing] = React.useState(null)
+      const [confirming, setConfirming] = React.useState(null)
+      const [revealed, setRevealed] = React.useState(null)
+      const [copied, setCopied] = React.useState(null)
+
+      const load = React.useCallback(async () => {
+        try {
+          const value = await callApi('state')
+          setState(value)
+          setError(null)
+          // Offer the first workspace and the first access level until the user
+          // says otherwise; an empty list stays empty rather than inventing a path.
+          setDraft((current) => ({
+            name: current.name,
+            cwd: current.cwd !== '' ? current.cwd : (value.workspaces[0]?.path ?? ''),
+            access: current.access !== '' ? current.access : (value.presets[0]?.value ?? ''),
+          }))
+        } catch (failure) {
+          setError(messageOf(failure))
+        }
+      }, [])
+
+      React.useEffect(() => { void load() }, [load])
+
+      /**
+       * Re-read the page after the row restarted. A save tears this row down and
+       * builds it again, so the new route may not answer on the first try; a few
+       * short retries converge without ever showing a spinner that never stops.
+       */
+      const refreshSoon = React.useCallback(async () => {
+        for (let attempt = 0; attempt < 6; attempt += 1) {
+          await new Promise((resolve) => { setTimeout(resolve, 300 * (attempt + 1)) })
+          try {
+            const value = await callApi('state')
+            setState(value)
+            return
+          } catch {
+            /* the plugin row is still coming back up */
+          }
+        }
+      }, [])
+
+      const mutate = React.useCallback(async (method, payload, done) => {
+        setBusy(true)
+        setError(null)
+        setNotice(null)
+        try {
+          const value = await callApi(method, payload)
+          if (value && Array.isArray(value.profiles)) setState(value)
+          setNotice(done)
+          void refreshSoon()
+          return true
+        } catch (failure) {
+          if (failure?.code !== 'network') {
+            setError(messageOf(failure))
+            return false
+          }
+          // The transport died mid-answer. The write most likely landed, because
+          // the only thing that tears the route down is the save itself, so read
+          // the truth back instead of reporting a failure that may not exist.
+          try {
+            setState(await callApi('state'))
+            setNotice(done)
+          } catch {
+            setError(messageOf(failure))
+          }
+          void refreshSoon()
+          return true
+        } finally {
+          setBusy(false)
+        }
+      }, [refreshSoon])
+
+      if (state === null) {
+        return h('section', { className: 'relay-page' },
+          h('style', null, CSS),
+          error === null ? h('p', { className: 'relay-lead' }, '…') : h('p', { className: 'relay-error' }, error),
+        )
+      }
+
+      const create = async (event) => {
+        if (event !== undefined && typeof event.preventDefault === 'function') event.preventDefault()
+        const ok = await mutate('create', { name: draft.name, cwd: draft.cwd, access: draft.access }, t('created'))
+        if (ok) setDraft({ name: '', cwd: state.workspaces[0]?.path ?? '', access: state.presets[0]?.value ?? '' })
+      }
+
+      const page = {
+        t, busy, editing, confirming, revealed, copied,
+        presets: state.presets,
+        setEditing, setConfirming, setRevealed,
+        copyToken: (id, token) => {
+          // A failed clipboard write is not worth a panel of its own: the token
+          // is on screen and selectable either way.
+          try { void navigator.clipboard?.writeText(token) } catch { /* not available */ }
+          setCopied(id)
+          setTimeout(() => { setCopied(null) }, 2000)
+        },
+        reveal: async (profile) => {
+          setError(null)
+          try {
+            const value = await callApi('reveal', { id: profile.id })
+            setRevealed({ id: profile.id, token: value.token })
+          } catch (failure) {
+            setError(messageOf(failure))
+          }
+        },
+        rotate: async (profile) => {
+          setBusy(true)
+          setError(null)
+          try {
+            const value = await callApi('rotate', { id: profile.id })
+            setRevealed({ id: profile.id, token: value.token })
+            setNotice(t('rotated'))
+          } catch (failure) {
+            setError(messageOf(failure))
+          } finally {
+            setBusy(false)
+          }
+        },
+        saveEdit: async (profile) => {
+          const payload = { id: profile.id, name: editing?.name ?? profile.name }
+          // An empty select means "keep this Harness's default", which is an
+          // explicit clear, not an absent field.
+          payload.access = editing?.access === '' ? null : (editing?.access ?? undefined)
+          const ok = await mutate('update', payload, t('saved'))
+          if (ok) setEditing(null)
+        },
+        remove: async (profile) => {
+          const ok = await mutate('remove', { id: profile.id }, t('removed'))
+          if (ok) {
+            setConfirming(null)
+            setRevealed(null)
+          }
+        },
+      }
+
+      return h('section', { className: 'relay-page' },
+        h('style', null, CSS),
+        h('p', { className: 'relay-lead' }, t('lead')),
+
+        h('h3', { className: 'relay-heading' }, t('profilesHeading')),
+        state.profiles.length === 0
+          ? h('p', { className: 'relay-empty' }, t('noProfiles'))
+          : h('ul', { className: 'relay-list' },
+            state.profiles.map((profile) => h(ProfileCard, { key: profile.id, profile, page }))),
+
+        h('h3', { className: 'relay-heading' }, t('newHeading')),
+        state.writable ? null : h('p', { className: 'relay-warn' }, t('notWritable')),
+        h('form', { className: 'relay-form', onSubmit: create },
+          h('label', { className: 'relay-field' },
+            h('span', null, t('name')),
+            h('input', {
+              className: 'relay-input',
+              value: draft.name,
+              placeholder: t('nameHint'),
+              disabled: busy || !state.writable,
+              onChange: (event) => setDraft({ ...draft, name: event.target.value }),
+            }),
+          ),
+          h('div', { className: 'relay-field' },
+            h('span', null, t('workspace')),
+            h('div', { className: 'relay-workspace' },
+              h('select', {
+                className: 'relay-select',
+                value: state.workspaces.some((workspace) => workspace.path === draft.cwd) ? draft.cwd : '',
+                disabled: busy || !state.writable,
+                onChange: (event) => setDraft({ ...draft, cwd: event.target.value }),
+              },
+                h('option', { value: '' }, t('workspaceHint')),
+                state.workspaces.map((workspace) => h('option', { key: workspace.id, value: workspace.path },
+                  workspace.title === '' ? workspace.path : `${workspace.title} — ${workspace.path}`)),
+              ),
+              props.pickDirectory === undefined ? null : h('button', {
+                type: 'button',
+                className: 'relay-button',
+                disabled: busy || !state.writable,
+                onClick: async () => {
+                  const picked = await props.pickDirectory()
+                  if (typeof picked === 'string' && picked !== '') setDraft({ ...draft, cwd: picked })
+                },
+              }, t('browse')),
+            ),
+            // A folded path is still visible: the picker can land anywhere, and
+            // a select alone would show an empty box for a folder it never listed.
+            state.workspaces.some((workspace) => workspace.path === draft.cwd)
+              ? null
+              : h('span', { className: 'relay-hint' }, draft.cwd === '' ? t('workspaceHint') : draft.cwd),
+          ),
+          h('label', { className: 'relay-field' },
+            h('span', null, t('access')),
+            h('select', {
+              className: 'relay-select',
+              value: draft.access,
+              disabled: busy || !state.writable,
+              onChange: (event) => setDraft({ ...draft, access: event.target.value }),
+            },
+              state.presets.map((preset) => h('option', { key: preset.value, value: preset.value }, preset.label)),
+              h('option', { value: '' }, t('accessDefault')),
+            ),
+          ),
+          h('button', {
+            type: 'submit',
+            className: 'relay-button',
+            'data-variant': 'primary',
+            disabled: busy || !state.writable || draft.name.trim() === '' || draft.cwd.trim() === '',
+          }, t('create')),
+        ),
+
+        error === null ? null : h('p', { className: 'relay-error' }, error),
+        notice === null ? null : h('p', { className: 'relay-notice' }, notice),
+      )
+    }
+
+    /** One refusal from the settings API, with the code kept so callers can tell a refusal from a broken pipe. */
+    function installSettingsPage(ctx) {
+      const slots = service(ctx, 'slots')
+      if (typeof slots?.inject !== 'function' || typeof slots?.register !== 'function') return
+
+      // Text goes through the Client locale service; without it the English
+      // dictionary is still a complete page.
+      const locale = service(ctx, 'locale')
+      if (typeof locale?.register === 'function') {
+        ctx.effect(() => locale.register(NAMESPACE, { en: EN, zh: ZH }), 'relay-mcp: locale')
+      }
+      let translate
+      try {
+        translate = typeof locale?.bind === 'function' ? locale.bind(NAMESPACE) : undefined
+      } catch {
+        translate = undefined
+      }
+      const t = (key) => {
+        if (typeof translate === 'function') {
+          try {
+            const text = translate(key)
+            if (typeof text === 'string' && text !== '') return text
+          } catch { /* fall through to the built-in dictionary */ }
+        }
+        return EN[key] ?? key
+      }
+
+      const uiWorkspace = service(ctx, 'uiWorkspace')
+      const pickDirectory = typeof uiWorkspace?.pickDirectory === 'function'
+        ? async () => {
+          try { return await uiWorkspace.pickDirectory() } catch { return null }
+        }
+        : undefined
+
+      // Built once: the slot re-reads it on each projection, and these are plain
+      // functions, so there is nothing to invalidate.
+      const injected = { t, ...(pickDirectory === undefined ? {} : { pickDirectory }) }
+
+      ctx.effect(() => slots.inject('settings.section', () => slots.register({
+        name: 'settings.section',
+        id: 'relay-mcp',
+        order: SETTINGS_ORDER,
+        // A thunk: the nav row re-reads it on a locale change.
+        label: () => t('sectionTitle'),
+        inject: () => injected,
+      }, RelaySettingsPage)), 'relay-mcp: settings section')
+    }
+
+    exports.name = 'relay-mcp-client'
+    /**
+     * Only what both jobs truly need. `conversation`, `slots`, `locale` and
+     * `uiWorkspace` are read through `ctx.get`, so a Host that lacks one still
+     * gets the other job instead of the whole plugin staying inactive.
+     */
+    exports.inject = ['sessions']
+
+    /** @param {import('@deepseek-ai/cordis').Context} ctx - browser context. */
+    exports.apply = function apply(ctx) {
+      installComposerBlock(ctx)
+      installSettingsPage(ctx)
     }
 
     return module.exports

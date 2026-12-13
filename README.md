@@ -53,8 +53,13 @@ persist across restarts. Tools are whatever the profile's preset mounts — noth
 A profile has no default workspace. That chat has to appear somewhere you chose, so `cwd` is a required
 field and an omission is a startup error, not a guess.
 
+Writing YAML is the durable form of this, not the only way to it: **Settings → Relay MCP** creates, renames
+and removes profiles and writes the same list back through the config editor. Use the file for fields the
+page does not show (`exclude`, `turnMode`, `turnIdleMs`, a hand-picked `title`).
+
 Each profile listens on `port + index`. Bearers are minted on first start and stored `0600`; rotate by
-editing the endpoint file (the token is re-read per request, so no restart is needed).
+editing the endpoint file or with **New token** on the settings page (the token is re-read per request, so
+no restart is needed).
 
 `access` is the profile's permission preset — the same sandbox-plus-approval bundle the app's own access
 selector sets. `read-only` keeps it to reading, `workspace-write` lets it change files inside `cwd` and asks
@@ -74,15 +79,16 @@ port is reachable.
 Turn mode records the work, not a conversation. A burst of relayed calls becomes **one Harness turn**:
 
 ```
-turn/start → user/message ("Turn 4 — main (remote agent)")
+turn/start → user/message ("Turn 4")
            → step/start
            → [ assistant/message (the request) → tool/call → tool/result … ]
            → step/end → turn/end
 ```
 
-That opening notice is what gives the reader a handle on an otherwise bare tool list: it names the turn and
-says where the work came from. It is recorded as a non-human message (`source.kind: "relay"`,
-`form: "notice"`), so the app renders it as a notice rather than as something you typed.
+That opening notice is what gives the reader a handle on an otherwise bare tool list: it numbers the turn.
+It is recorded as a non-human message (`source.kind: "relay"`, `form: "notice"`), so the app renders it as
+a notice rather than as something you typed. The chat title already carries the profile's name and the row
+around the notice its own producer label, so the notice stays short on purpose.
 
 The chat then shows that turn with the tools that actually ran, their arguments and their output — the
 whole point of routing through `ctx.tools.execute` with log coordinates instead of around it. The turn
@@ -123,6 +129,30 @@ the editor goes inert and shows why. It deliberately does not replace the compos
 model seat and context meter all live in that bar, and a Relay chat still needs its access control. The
 block is keyed by the session list, so a profile that goes away leaves nothing behind.
 
+### Settings → Relay MCP
+
+Profiles are created, renamed and removed in the app, not by editing YAML. The page lists every profile
+with its workspace, access level, chat and endpoint, and it is the only place a profile is renamed — so
+one name is stored and the chat title follows it instead of drifting.
+
+A new profile **chooses its workspace**: pick an existing workspace or browse for a folder. There is no
+default, because guessing would put somebody's chat in a folder they never chose. The id is derived from
+the name (`Work agent` → `work-agent`, and `work-agent-2` if taken) and becomes the chat's Session id.
+
+Saving is an ordinary configuration change. The page asks the Host over one fenced route, `/relay/api/<method>`;
+the Host writes the complete profile list through the **config editor**, which keeps the rest of
+`cordis.patch.yml` — other rows, comments, `!!js` expressions — validates the candidate, and restores the
+file if the row fails to start. The row then restarts and `apply` builds the new profile's Session, listener
+and bearer exactly as it does at startup: there is no second, drifting copy of the profile list.
+
+Deleting a profile stops its endpoint, **deletes its bearer file** so a stale secret does not outlive it,
+and archives its chat — a chat with an inert composer and nobody behind it is a dead row in the sidebar.
+
+The route is gated by the Host's own browser-peer admission (`connection.admit`), the same check the app's
+own API uses. A request that is not an admitted peer is refused, including a local process without the
+page's credential, because `reveal` hands back a bearer. The page itself never sees a token until you press
+**Show token**, and **New token** mints a replacement that takes effect on the next request.
+
 ## Security model
 
 - Listener binds `127.0.0.1` only. Publishing is the relay's job, not this plugin's.
@@ -135,15 +165,17 @@ block is keyed by the session list, so a profile that goes away leaves nothing b
 ## Current state
 
 Working: bearer-gated endpoint, profile Sessions with resume, turn mode, a composer that is closed for
-Relay chats, per-profile exclusions, 38 tests.
+Relay chats, per-profile access with a working escalation ladder, profile management from Settings,
+per-profile exclusions, 63 tests.
 
-Not built yet: the model-picker marker, profile creation from the UI, per-profile public publishing, and
-bearer rotation from the UI.
+Not built yet: the model-picker marker, per-profile public publishing (one reverse-bridge target serves one
+profile today), and removing Archive / Fork / Rename from a Relay chat's sidebar menu — those are built-in
+`ui-workspace` contributions a plugin cannot take away.
 
 ## Development
 
 ```powershell
-node --test test/*.test.mjs     # 33 tests, no runtime dependencies
+node --test test/*.test.mjs     # 63 tests, no runtime dependencies
 ```
 
 Install into a profile as a local bundle (Plugins → Add plugin, or the plugin manager with this path).

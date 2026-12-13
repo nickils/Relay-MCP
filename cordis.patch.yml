@@ -1,7 +1,13 @@
 # Relay MCP: serves each configured profile as a loopback MCP endpoint and a
-# real Harness Session under the workspace named by `cwd`. Add profiles here or
-# override this row from the profile patch; every profile gets its own bearer in
-# <dsh home>/mcp/relay-<id>.json.
+# real Harness Session under the workspace named by `cwd`. Every profile gets its
+# own bearer in <dsh home>/mcp/relay-<id>.json.
+#
+# Profiles are usually managed in the app: Settings → Relay MCP creates, renames
+# and removes them, and writes the complete list back through the config editor.
+# This row is the shipped default, so a profile created there is stored in the
+# profile's own patch — including the values below, which are then plain paths
+# rather than `!!js` expressions. Keep this file for the defaults and for the
+# fields the settings page does not show (exclude, turnMode, turnIdleMs, title).
 #
 # Per profile:
 #   cwd          the workspace this profile belongs to — required, and there is

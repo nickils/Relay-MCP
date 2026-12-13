@@ -1,0 +1,127 @@
+/**
+ * Relay MCP — the profile list, treated as configuration.
+ *
+ * A profile is one row of this plugin's config: an id, the workspace its chat
+ * belongs to, and optionally a name and an access level. The same rules run at
+ * startup and before a settings write, so a profile that could not start is
+ * refused with the reason instead of being saved and breaking the row later.
+ *
+ * Nothing here reads or writes a file. Saving is the config editor's job; this
+ * module only decides whether a candidate is allowed to be saved.
+ */
+
+import { isAbsolute } from 'node:path'
+
+/**
+ * Profile ids become Session ids (`relay-<id>`), and a Session id is a name
+ * other parts of the app address, so they stay boring on purpose.
+ */
+export const PROFILE_ID = /^[a-z0-9][a-z0-9_-]*$/i
+
+/** Longest profile name this plugin will store without making the sidebar ugly. */
+export const NAME_MAX = 64
+
+/**
+ * Check a whole config object and return it in the shape `apply` works with.
+ * Throws with a message that names the offending profile: these strings reach a
+ * settings form, so they say what to fix rather than what went wrong inside.
+ *
+ * @param {unknown} config the row's config, as written in YAML or sent by the UI
+ * @returns {{ port: number, host: string, profiles: Array<Record<string, unknown> & { id: string, cwd: string }> }}
+ */
+export function validateConfig(config) {
+  if (!config || typeof config !== 'object') throw new Error('relay-mcp needs a config object')
+  const port = Number(config.port ?? 53090)
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error(`relay-mcp: invalid port ${String(config.port)}`)
+
+  const profiles = Array.isArray(config.profiles) ? config.profiles : []
+  const seen = new Set()
+  for (const profile of profiles) {
+    if (typeof profile?.id !== 'string' || !PROFILE_ID.test(profile.id)) {
+      throw new Error(`relay-mcp: each profile needs an id matching [a-z0-9_-], got ${JSON.stringify(profile?.id)}`)
+    }
+    if (seen.has(profile.id)) throw new Error(`relay-mcp: duplicate profile id ${profile.id}`)
+    seen.add(profile.id)
+    if (typeof profile.cwd !== 'string' || !isAbsolute(profile.cwd)) {
+      // A profile is a chat inside a workspace; there is no sensible default,
+      // and guessing one would put somebody's work in a folder they never chose.
+      throw new Error(
+        `relay-mcp: profile ${profile.id} must name the workspace it belongs to — set cwd to that workspace's `
+        + `absolute directory, got ${JSON.stringify(profile.cwd)}`,
+      )
+    }
+    if (profile.name !== undefined && (typeof profile.name !== 'string' || profile.name.trim() === '')) {
+      throw new Error(`relay-mcp: profile ${profile.id} has an empty name`)
+    }
+    if (profile.title !== undefined && (typeof profile.title !== 'string' || profile.title.trim() === '')) {
+      throw new Error(`relay-mcp: profile ${profile.id} has an empty title`)
+    }
+    if (profile.access !== undefined && (typeof profile.access !== 'string' || profile.access.trim() === '')) {
+      throw new Error(`relay-mcp: profile ${profile.id} has an empty access preset`)
+    }
+  }
+  return { port, profiles, host: config.host ?? '127.0.0.1' }
+}
+
+/**
+ * Derive a profile id from the name the user typed, avoiding the ids already in
+ * use. Names are often not Latin ("работы", "工作"), and an id made of stripped
+ * characters would be empty, so the fallback is a plain word rather than a
+ * guess at transliteration.
+ *
+ * @param {string} name what the profile is called
+ * @param {Iterable<string>} [taken] ids that are already in the config
+ * @returns {string}
+ */
+export function profileIdFor(name, taken = []) {
+  const used = new Set(taken)
+  const base = String(name ?? '')
+    .normalize('NFKD')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .slice(0, 32)
+    .replace(/^-+|-+$/g, '') || 'profile'
+  if (!used.has(base)) return base
+  for (let suffix = 2; suffix < 1000; suffix += 1) {
+    const candidate = `${base}-${suffix}`
+    if (!used.has(candidate)) return candidate
+  }
+  throw new Error(`relay-mcp: cannot derive a free profile id from ${JSON.stringify(name)}`)
+}
+
+/**
+ * Check a name coming from the settings form. Blank is refused rather than
+ * defaulted: an unnamed profile would be an unlabelled chat in the sidebar.
+ *
+ * @param {unknown} name
+ * @returns {string}
+ */
+export function requireName(name) {
+  const trimmed = typeof name === 'string' ? name.trim() : ''
+  if (trimmed === '') throw new Error('a profile needs a name')
+  if (trimmed.length > NAME_MAX) throw new Error(`a profile name must be at most ${NAME_MAX} characters`)
+  return trimmed
+}
+
+/**
+ * Check a workspace path coming from the settings form.
+ *
+ * The folder does not have to exist yet — `apply` creates it — but it has to be
+ * an absolute path, because a relative one would resolve against whatever
+ * directory the Harness process happens to run in.
+ *
+ * @param {unknown} cwd
+ * @returns {string}
+ */
+export function requireWorkspace(cwd) {
+  const trimmed = typeof cwd === 'string' ? cwd.trim() : ''
+  if (trimmed === '') throw new Error('choose the workspace this profile belongs to')
+  if (!isAbsolute(trimmed)) throw new Error(`the workspace must be an absolute path, got ${JSON.stringify(trimmed)}`)
+  // Windows accepts both separators and trailing ones; storing the plain form
+  // keeps two profiles in the same folder from looking like two workspaces.
+  // A drive root must keep its separator: `C:\` is not the directory `C:`.
+  const stripped = trimmed.replace(/[\\/]+$/, '')
+  if (stripped === '') return trimmed
+  if (/^[a-zA-Z]:$/.test(stripped)) return trimmed
+  return stripped
+}

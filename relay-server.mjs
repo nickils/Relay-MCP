@@ -78,7 +78,7 @@ export function createRelayServer(options) {
           result: {
             protocolVersion: PROTOCOL_VERSION,
             capabilities: { tools: { listChanged: false } },
-            serverInfo: { name: 'relay-mcp', version: '0.1.0' },
+            serverInfo: { name: 'relay-mcp', version: '0.2.0' },
             instructions: 'DeepSeek Harness tools, relayed. Call tools/list, then tools/call with a name it returned. '
               + 'Every call runs through Harness execution, so approvals, workspace scope and logging apply.',
           },
