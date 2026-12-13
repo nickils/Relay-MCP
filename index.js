@@ -22,6 +22,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { createProfileHarness, profileInstructions, sessionIdFor } from './relay-harness.mjs'
 import { createRelayServer } from './relay-server.mjs'
+import { startBridge } from './relay-bridge.mjs'
 import { validateConfig } from './relay-config.mjs'
 import { installSettings } from './relay-settings.mjs'
 
@@ -316,7 +317,9 @@ export function apply(ctx, config) {
 
   ctx.effect(() => {
     /** @type {{ close: () => Promise<void> } | undefined} */
-    let server
+let server
+/** The supervised reverse bridge, when this row publishes a public address. */
+let bridge = null
     /** @type {Array<{ close: () => void }>} */
     const harnesses = []
     /** Profiles whose listener came up, so their chats can be created once everything is bound. */
@@ -348,9 +351,10 @@ export function apply(ctx, config) {
           cwd: profile.cwd,
           ...(profile.exclude === undefined ? {} : { exclude: profile.exclude }),
           turnMode: profile.turnMode ?? true,
-          // Another program's tools are not the Harness's to sandbox, so they
-          // are opt-in: a profile that wants them says so in its config.
-          mcpTools: profile.mcpTools === true,
+          // Another program's tools are not the Harness's to sandbox, but they
+          // are part of what this machine can do; a profile gets them unless it
+          // says `mcpTools: false`.
+          mcpTools: profile.mcpTools !== false,
           ...(typeof profile.turnIdleMs === 'number' ? { turnIdleMs: profile.turnIdleMs } : {}),
           title: profile.title ?? profile.name ?? profile.id,
           ...(profile.access === undefined ? {} : { access: profile.access }),
@@ -374,7 +378,12 @@ export function apply(ctx, config) {
           bridge: {
             // A remote model sees this endpoint and nothing else, so the sandbox
             // it is about to run inside is stated here rather than assumed.
-            instructions: profileInstructions({ title: profile.title ?? profile.name, cwd: profile.cwd, access: profile.access }),
+            instructions: profileInstructions({
+              title: profile.title ?? profile.name,
+              cwd: profile.cwd,
+              access: profile.access,
+              mcpTools: profile.mcpTools !== false,
+            }),
             listTools: () => harness.listTools(),
             callTool: (tool, args, signal) => harness.callTool(tool, args, signal),
             stats: () => harness.stats(),
@@ -399,6 +408,13 @@ export function apply(ctx, config) {
       }
       if (disposed) { await relay.close().catch(() => undefined); return }
       server = relay
+
+      // Publishing needs the outbound bridge to be up, and "up" has to mean
+      // "up whenever this row is": the plugin owns the process rather than a
+      // scheduled task or a console somebody left open.
+      if (settings.bridge && settings.publicUrl !== '') {
+        bridge = startBridge({ endpointDir, log: stderr })
+      }
 
       for (const { profile, harness, file, saved, entry } of serving) {
         const path = `/relay/${profile.id}`
@@ -459,6 +475,10 @@ export function apply(ctx, config) {
 
     return async () => {
       disposed = true
+      // Stop the bridge before the listener goes away, so a restart never leaves
+      // a dialling process pointing at a port nothing answers on.
+      bridge?.stop()
+      bridge = null
       // Close a recorded burst before the Session goes away, so a reload never
       // leaves a turn open forever.
       for (const harness of harnesses) harness.close()

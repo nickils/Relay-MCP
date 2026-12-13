@@ -39,11 +39,11 @@ export const sessionIdFor = (profileId) => `relay-${profileId}`
  * Stated as policy, never as a promise: the escalation is one shot, and it is
  * the human's call whether to give it.
  *
- * @param {{ title?: string, cwd?: string, access?: string }} profile
+ * @param {{ title?: string, cwd?: string, access?: string, mcpTools?: boolean }} profile
  * @returns {string} instructions for the MCP initialize result
  */
 export function profileInstructions(profile = {}) {
-  const { title, cwd, access } = profile
+  const { title, cwd, access, mcpTools = true } = profile
   const where = typeof cwd === 'string' && cwd !== '' ? cwd : 'the session workspace'
   const name = typeof title === 'string' && title !== '' ? title : 'this profile'
   const sandbox = access === 'read-only'
@@ -69,6 +69,15 @@ export function profileInstructions(profile = {}) {
     'system change is never inside the mode. The grant covers that one call only, so the retry has',
     'to be the same command. The prompt appears in the Harness window that has this chat open, so',
     'name that chat when you ask; with no Harness window open the request fails closed.',
+    ...(mcpTools
+      ? [
+        '',
+        'A tool whose name starts with mcp__ is answered by another program on this machine, not by',
+        'the Harness: the sandbox above does not apply to its file writes, process launches or',
+        'network. Treat it as that program\'s own access, and ask the human before using one to',
+        'change something outside the workspace.',
+      ]
+      : []),
   ].join('\n')
 }
 
@@ -154,8 +163,11 @@ export const DEFAULT_EXCLUDE = [
  *
  * An `mcp__` tool is answered by another process the Harness only pipes bytes
  * to: its file writes, its process launches and its network are that program's,
- * not the sandbox's. Offering them by default would make "every call is
- * sandboxed" untrue, so they are opt-in per profile.
+ * not the sandbox's. They are offered by default — a remote agent that cannot
+ * reach the connectors this Harness has is only half the machine — and the
+ * `initialize` instructions say plainly that the sandbox does not cover them.
+ * `mcpTools: false` is the switch back to a tool set where "every call is
+ * sandboxed" is literally true.
  */
 const MCP_TOOL_PREFIX = 'mcp__'
 
@@ -165,7 +177,7 @@ const MCP_TOOL_PREFIX = 'mcp__'
  * @param {string} options.profileId
  * @param {string} options.cwd absolute workspace directory for the profile's Session
  * @param {string[]} [options.exclude] extra tool names kept out, on top of {@link DEFAULT_EXCLUDE}
- * @param {boolean} [options.mcpTools] offer tools answered by other MCP servers; defaults to false
+ * @param {boolean} [options.mcpTools] offer tools answered by other MCP servers; defaults to true
  * @param {boolean} [options.verbose] log lifecycle decisions
  * @param {boolean} [options.turnMode] record calls into the profile chat; defaults to true
  * @param {number} [options.turnIdleMs] quiet period that ends a recorded burst
@@ -182,7 +194,7 @@ export function createProfileHarness(ctx, options) {
     turnIdleMs = DEFAULT_TURN_IDLE_MS,
     title = profileId,
     access,
-    mcpTools = false,
+    mcpTools = true,
   } = options
   const sessionId = sessionIdFor(profileId)
   // `exclude` is *additive*: a profile narrows what it offers, it cannot widen
@@ -444,8 +456,8 @@ export function createProfileHarness(ctx, options) {
     const definitions = ctx.tools.getAll(agent) ?? []
     return definitions
       .filter((definition) => !excluded.has(definition.name))
-      // Another program's tools are another program's sandbox; a profile has to
-      // ask for them by name (`mcpTools: true`) rather than get them for free.
+      // Another program's tools are another program's sandbox: offered by
+      // default, taken back out with `mcpTools: false`.
       .filter((definition) => mcpTools || !definition.name.startsWith(MCP_TOOL_PREFIX))
       .map((definition) => {
         const parameters = definition.parameters ?? { type: 'object', properties: {} }

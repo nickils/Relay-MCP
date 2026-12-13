@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.0.2
+
+- **The plugin runs the reverse bridge itself.** Publishing a `publicUrl` used to need a scheduled task
+  or a terminal left open, and the transport went down for good the first time that process died. Now
+  the bridge is a supervised child of the Harness: started when the row is active, spawned with no
+  console window, restarted with backoff when it exits, and stopped when the row stops. If a scheduled
+  or hand-started bridge already holds its guard port, the plugin steps aside and re-checks instead of
+  fighting for it. `bridge: false` turns the supervision off; `cloudflare/bridge.mjs` and
+  `relay-core.js` now ship in the package so there is nothing to copy by hand.
+- **A profile offers every tool this Harness has, connectors included.** `mcp__*` tools used to be
+  withheld unless a profile opted in, which left a remote agent unable to see the machine's MCP
+  servers at all — Obsidian, a Studio bridge, whatever else is mounted. They are now offered by
+  default, and `mcpTools: false` narrows a profile back to the tools the sandbox actually governs.
+  The endpoint's `initialize` instructions gained a paragraph saying where that line is, so the
+  remote agent knows a `mcp__` call is the other program's access and not sandboxed.
+
 ## 1.0.1
 
 - **The browser half loads again when installed from npm.** The client bundle registers itself

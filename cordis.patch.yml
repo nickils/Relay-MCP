@@ -16,6 +16,10 @@
 #   publicUrl    the https origin a public relay publishes that port under; a
 #                profile's public endpoint is <publicUrl>/<install>/relay/. Left out,
 #                the settings page shows the loopback address and says so.
+#   bridge       run the reverse bridge as a child of the Harness while this row
+#                is active (default true). It needs <dsh home>/mcp/bridge.json from
+#                the deployment, starts without a console window, and restarts if
+#                it dies. false leaves the transport to whatever else supervises it.
 #
 # Per profile:
 #   cwd          the workspace this profile belongs to — required, and there is
@@ -29,6 +33,9 @@
 #                keeps the composed default.
 #   exclude      tool names this profile never offers (defaults to the human and
 #                installation-managing tools)
+#   mcpTools     offer tools answered by other MCP servers, such as the ones this
+#                Harness has mounted (default true). Those run outside the sandbox;
+#                false keeps a profile to the tools the sandbox governs.
 #   turnMode     record relayed calls into the profile's chat as one turn per
 #                burst of work (default true). false keeps the chat untouched.
 #   turnIdleMs   quiet period that closes a burst (default 60000)

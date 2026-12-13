@@ -1,6 +1,6 @@
 {
   "name": "dsh-relay-mcp",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Expose a DeepSeek Harness profile's tools to a remote MCP agent over one bearer-gated loopback endpoint; the Harness still runs every call, so sandbox, approvals and workspace apply",
   "type": "module",
   "main": "./index.js",
@@ -31,6 +31,7 @@
     "./locale/*.json": "./locale/*.json",
     "./harness": "./relay-harness.mjs",
     "./server": "./relay-server.mjs",
+    "./bridge": "./relay-bridge.mjs",
     "./config": "./relay-config.mjs",
     "./settings": "./relay-settings.mjs",
     "./package.json": "./package.json"
@@ -42,8 +43,11 @@
     "locale/*.json",
     "relay-harness.mjs",
     "relay-server.mjs",
+    "relay-bridge.mjs",
     "relay-config.mjs",
     "relay-settings.mjs",
+    "cloudflare/bridge.mjs",
+    "cloudflare/relay-core.js",
     "cordis.patch.yml",
     "docs/",
     "CHANGELOG.md",

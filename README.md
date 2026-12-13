@@ -24,7 +24,7 @@ turn, message or prompt is ever generated on this side.
 | **One chat per profile** | Each profile is an ordinary Harness Session under the workspace you choose, so the sidebar shows what ran: turns, tool calls, results. It survives restarts. |
 | **A bearer per profile** | One listener, one path, one token per profile. A token that opens `work` cannot open `home`, and rotating one leaves the others alone. |
 | **Sandboxed by default** | `workspace-write` unless you say otherwise, and the endpoint's `initialize` tells the remote agent exactly that — including how to ask you for a one-shot escalation. |
-| **A public address, without a tunnel** | Ship the included Cloudflare Worker + reverse bridge and hand out `<publicUrl>/<installId>/relay/` — one address for the whole installation, with the bearer choosing the profile. The connection is outbound, so no port forwarding and no hostname that changes after a reboot. |
+| **A public address, without a tunnel** | Ship the included Cloudflare Worker and hand out `<publicUrl>/<installId>/relay/` — one address for the whole installation, with the bearer choosing the profile. The plugin runs the outbound bridge itself, in the background with no console window and no scheduled task, and restarts it if it dies. The connection is outbound, so no port forwarding and no hostname that changes after a reboot. |
 | **Speaks your language** | The settings page, the inert composer's placeholder and the plugin's own entry follow the Harness language setting — English and 简体中文 are built in, and any other locale falls back to English. Nothing to configure. |
 | **Nothing to build** | Plain ES modules. No bundler, no dependencies, no build step — and 93 tests. |
 
@@ -71,7 +71,9 @@ profile's `cordis.patch.yml` (an absolute `cwd` is required):
 ```
 
 Reaching an agent **off this machine** needs a public transport, because the endpoint binds loopback
-only: deploy the included Cloudflare Worker and run the bridge — see [cloudflare/README.md](https://github.com/nickils/Relay-MCP/blob/main/cloudflare/README.md).
+only: deploy the included Cloudflare Worker — see [cloudflare/README.md](https://github.com/nickils/Relay-MCP/blob/main/cloudflare/README.md) —
+then set `publicUrl`. The plugin starts the outbound bridge itself whenever that row is active, so
+there is no window to keep open and no task to keep scheduled.
 The plugin prints the address to give the remote agent in Settings; without a transport, the address is
 `http://127.0.0.1:53090/relay/`, which only that machine can use.
 
@@ -130,7 +132,7 @@ public relay forwards, so the path a remote agent uses is the same one this plug
         cwd: C:\work\project
         access: read-only
         exclude: [pwsh]      # optional per-profile removals
-        mcpTools: false      # offer tools answered by other MCP servers (default: no)
+        mcpTools: false      # drop tools answered by other MCP servers (default: offered)
         turnMode: true       # record relayed calls in that chat (default)
         turnIdleMs: 60000    # quiet period that ends a recorded burst
 ```
@@ -151,6 +153,10 @@ page does not show (`exclude`, `turnMode`, `turnIdleMs`, a hand-picked `title`).
 bearers and the public path is the bridge's job. `publicUrl` is the https origin a public relay publishes
 it under. Leave it out and the settings page shows the loopback address and says the profile is only
 reachable on this machine — it never displays an address nobody can reach.
+
+`bridge` decides who keeps the outbound bridge running: it is on by default once `publicUrl` is set,
+and the plugin supervises the process — started with no console window, restarted with backoff when it
+exits, stopped when the row stops. Set `bridge: false` only if something else already keeps it alive.
 
 The address a remote agent is given is the installation's, not the profile's:
 
@@ -297,8 +303,9 @@ Two qualifications, because an overclaim is worse than a caveat:
 
 - The sandbox covers the **Harness's own tools**. A tool that another program answers over MCP
   (`mcp__*`) is only piped bytes by the Harness — its file writes and process launches are that
-  program's, not the sandbox's — so those tools are **off by default** and a profile opts in with
-  `mcpTools: true`.
+  program's, not the sandbox's. Those tools are **offered by default**, because the connectors on
+  this machine are part of what it can do, and `mcpTools: false` on a profile narrows it back to the
+  tools the sandbox actually governs. The endpoint's `initialize` says which case is in force.
 - Excluded tools are refused **by name** as well as hidden from the list. `create_goal` and
   `update_goal` are in that set: a goal keeps the session working across automatic rounds, so a
   remote call could start local model turns here.
@@ -365,7 +372,7 @@ menu — those are built-in `ui-workspace` contributions a plugin cannot take aw
 |---|---|
 | DeepSeek Harness | `^0.3.0-rc.1`, declared in `engines.dsh` and verified against 0.3.0-rc.1 |
 | Node.js | 20.3+ — no native modules; the suite runs on Node 20 and 22 in CI |
-| Platform | Windows, macOS, Linux. The endpoint is platform-neutral; the optional public transport's bridge ships as a Windows script |
+| Platform | Windows, macOS, Linux. The plugin supervises the optional public transport's bridge as a child process on every platform; the launcher script is only for running it by hand |
 | Runtime dependencies | none, and no build step |
 
 ## What it touches

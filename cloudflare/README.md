@@ -49,11 +49,17 @@ npx wrangler secret put BRIDGE_TOKEN       # a long random string, e.g. openssl 
 
 ## Run the bridge
 
-On the machine running the Harness, next to the plugin:
+You don't have to run it. Once `publicUrl` is set in the plugin config, the plugin starts the bridge
+itself as a child of the Harness: no console window, restarted when it dies, stopped with the plugin.
+Build `bridge.json` exactly as below and leave it running to nobody.
+
+Running it by hand still works, for debugging:
 
 ```bash
 node cloudflare/bridge.mjs
 ```
+
+The script exits on its own if the plugin's copy already holds the guard port.
 
 It reads `%USERPROFILE%\.dsh\mcp\bridge.json` (or the path given as the first argument):
 
@@ -64,9 +70,8 @@ It reads `%USERPROFILE%\.dsh\mcp\bridge.json` (or the path given as the first ar
 and logs to `<dsh home>/mcp/bridge.log`. The MCP bearer is **not** stored here: the bridge reads the
 endpoint file the plugin publishes, so a token lives in exactly one place.
 
-Keep it running however you keep things running on that machine — a scheduled task, a service, or a
-terminal. It reconnects on its own after a network drop; starting a second copy is harmless, the
-process exits when it cannot hold its guard port.
+A scheduled task or service is no longer needed, and if one is still configured the plugin steps
+aside for it rather than fighting over the guard port. It reconnects on its own after a network drop.
 
 ## Then, in the plugin
 

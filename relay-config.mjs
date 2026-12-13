@@ -54,7 +54,7 @@ const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '0:0:0:0:0:0:0:
  * settings form, so they say what to fix rather than what went wrong inside.
  *
  * @param {unknown} config the row's config, as written in YAML or sent by the UI
- * @returns {{ port: number, host: string, publicUrl: string, profiles: Array<Record<string, unknown> & { id: string, cwd: string }> }}
+ * @returns {{ port: number, host: string, publicUrl: string, bridge: boolean, profiles: Array<Record<string, unknown> & { id: string, cwd: string }> }}
  */
 export function validateConfig(config) {
   if (!config || typeof config !== 'object') throw new Error('relay-mcp needs a config object')
@@ -103,7 +103,24 @@ export function validateConfig(config) {
       + 'this endpoint carries a bearer and must not listen on a network interface',
     )
   }
-  return { port, profiles, host, publicUrl: publicUrlOf(config.publicUrl) }
+  return { port, profiles, host, publicUrl: publicUrlOf(config.publicUrl), bridge: bridgeOf(config.bridge) }
+}
+
+/**
+ * Whether this row runs the reverse bridge itself.
+ *
+ * On by default: publishing a public address that nothing dials out for is a
+ * dead endpoint, and the old answer — a scheduled task or a console someone
+ * remembered to open — is exactly the thing that silently stops. Off is for a
+ * machine where the bridge is supervised elsewhere.
+ *
+ * @param {unknown} value
+ * @returns {boolean}
+ */
+function bridgeOf(value) {
+  if (value === undefined || value === null) return true
+  if (typeof value !== 'boolean') throw new Error('relay-mcp: bridge must be true or false')
+  return value
 }
 
 /**
