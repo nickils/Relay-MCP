@@ -1,11 +1,11 @@
 # Harness contract
 
-What this plugin uses from DeepSeek Harness, and why. Verified against **DSH `0.3.0-rc.1`**; the
+What this plugin uses from DeepSeek Harness, and why. Verified against **DSH `0.3.0-rc.2`**; the
 `engines.dsh` range in `package.json` is what the plugin loader checks before it will run.
 
-Everything below is a public Host API. No Harness package is imported as a module: the Host half runs
-inside the plugin fiber with `ctx`, and the browser half is a module-loader bundle that talks to the
-Host's own routes.
+Everything below is a public Host API except the one guarded loop field marked as such. No Harness package
+is imported as a module: the Host half runs inside the plugin fiber with `ctx`, and the browser half is a
+module-loader bundle that talks to the Host's own routes.
 
 ## Agent and Session
 
@@ -17,6 +17,7 @@ Host's own routes.
 | `ctx.agents.withInitiator(agent, fn)` | run a call and its log writes under the profile's Agent |
 | `ctx.agents.turnBoundaryOf(session)` | read the open-turn / last-turn state before recording |
 | `agent.runMaintenance(fn)` | execute a relayed call on the Agent's maintenance path |
+| `agent.phase.lastTurn` (guarded) | keep the loop's in-memory turn counter in step after a plugin-written turn; silently skipped when the field is absent |
 
 A Session id is stable (`relay-<profileId>`), so a profile's chat and history survive restarts and a
 removed-then-recreated profile lands back on the same chat.

@@ -16,7 +16,7 @@
  * address, asks for a credential, writes the two files the bridge already reads,
  * and from then on this runs only to notice that the address changed.
  */
-import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { readBridgeConfig } from './relay-bridge.mjs'
 
@@ -79,7 +79,17 @@ async function readEnrollmentAnswer(response) {
 
 /** One JSON file the bridge reads, private on any Host that honours POSIX modes. */
 function writePrivateJson(file, value) {
-  writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 })
+  // Write beside the destination and rename, so a crash or a concurrent reader
+  // never sees a half-written credential. The temporary name is unique per
+  // process, and the final rename is atomic on the filesystems this runs on.
+  const temporary = `${file}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`
+  try {
+    writeFileSync(temporary, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 })
+    renameSync(temporary, file)
+  } catch (error) {
+    rmSync(temporary, { force: true })
+    throw error
+  }
 }
 
 const note = 'This installation’s id inside the public relay URL. Do not share the whole path with anyone '
@@ -126,7 +136,28 @@ export async function enroll({ endpointDir, publicUrl, localUrl, log, fetchImpl 
   const existing = readBridgeConfig(bridgeFile)
   // Already enrolled with this relay. The credential belongs to that relay, so
   // there is nothing to ask for — and asking would rotate a working token.
-  if (existing !== null && existing.worker === worker) return { installId: readInstallId(endpointDir) }
+  if (existing !== null && existing.worker === worker) {
+    const installId = readInstallId(endpointDir)
+    if (installId !== '') {
+      const desired = localUrl === '' ? undefined : localUrl
+      if (existing.localUrl !== desired) {
+        // The listener moved (port or host changed) while the relay did not.
+        // The bridge reads localUrl from this same file; leaving the old one
+        // made every public call answer 502 until the whole credential rotated.
+        writePrivateJson(bridgeFile, {
+          worker: existing.worker,
+          bridgeToken: existing.bridgeToken,
+          ...(desired === undefined ? {} : { localUrl: desired }),
+        })
+        log(`updated the bridge local address for ${worker}`)
+      }
+      return { installId }
+    }
+    // The relay is configured but the installation id is gone or unusable.
+    // Reusing the old token would make the bridge dial a path the Worker never
+    // registered, so this needs a fresh registration.
+    log('the bridge credential has no usable installation id; enrolling again')
+  }
 
   /**
    * Every failure ends the same way: no credential is written, and the reason is
@@ -152,7 +183,7 @@ export async function enroll({ endpointDir, publicUrl, localUrl, log, fetchImpl 
         log(`cannot read ${bridgeFile} and cannot set it aside (${messageOf(error)}); overwriting it`)
       }
     }
-  } else {
+  } else if (existing.worker !== worker) {
     // The installation id and the token were minted by the old relay; neither
     // means anything at the new one. Carrying them over is what made a moved
     // publicUrl look configured while nothing was ever published there.

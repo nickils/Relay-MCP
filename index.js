@@ -242,7 +242,12 @@ export function apply(ctx, config) {
     try {
       const catalog = ctx.get('permissionPresets')?.catalog?.()
       const options = Array.isArray(catalog?.options) ? catalog.options : []
-      return options.map((option) => ({ value: String(option?.value ?? ''), label: String(option?.label ?? option?.value ?? '') }))
+      // The catalog's display field is `name`; older shapes used `label`.
+      return options
+        .map((option) => ({
+          value: String(option?.value ?? ''),
+          label: String(option?.name ?? option?.label ?? option?.value ?? ''),
+        }))
         .filter((option) => option.value !== '')
     } catch (error) {
       stderr(`cannot read the permission catalog: ${messageOf(error)}`)
@@ -562,9 +567,10 @@ let bridge = null
       // a dialling process pointing at a port nothing answers on.
       bridge?.stop()
       bridge = null
-      // Close a recorded burst before the Session goes away, so a reload never
-      // leaves a turn open forever.
-      for (const harness of harnesses) harness.close()
+      // Drain in-flight calls before closing each recorded burst: a call that
+      // settles after its turn ended commits a tool/result outside an open turn
+      // and makes the Session unreadable on the next resume.
+      await Promise.all(harnesses.map((harness) => harness.close()))
       await server?.close().catch(() => undefined)
     }
   }, 'relay-mcp: profile endpoints')

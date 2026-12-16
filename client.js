@@ -503,6 +503,12 @@ window.__ModuleLoader__.load({
        */
       const blocked = new Map()
 
+      const release = (id) => {
+        blocked.delete(id)
+        try { blocks.set(id, undefined) } catch { /* already released */ }
+        try { blocks.forget?.(id) } catch { /* already released */ }
+      }
+
       const sync = () => {
         const reason = t('composerReason')
         const state = sessions?.list?.getSnapshot?.()
@@ -523,9 +529,7 @@ window.__ModuleLoader__.load({
         // A profile that went away leaves nothing behind.
         for (const id of [...blocked.keys()]) {
           if (present.has(id)) continue
-          blocked.delete(id)
-          try { blocks.set(id, undefined) } catch { /* already released */ }
-          try { blocks.forget?.(id) } catch { /* already released */ }
+          release(id)
         }
       }
 
@@ -534,7 +538,14 @@ window.__ModuleLoader__.load({
         // The placeholder is text, so it has to follow the active language.
         const stopLocale = locale?.subscribe?.(sync)
         sync()
-        return () => { stop?.(); stopLocale?.() }
+        return () => {
+          stop?.()
+          stopLocale?.()
+          // The composer-block registry belongs to the conversation package and
+          // outlives this plugin's fiber. Releasing only the subscriptions used
+          // to leave every Relay chat's composer inert after the plugin unloaded.
+          for (const id of [...blocked.keys()]) release(id)
+        }
       }, 'relay-mcp: composer block')
     }
 
@@ -566,7 +577,7 @@ window.__ModuleLoader__.load({
             h('button', {
               type: 'button',
               className: 'relay-button',
-              disabled: busy,
+              disabled: busy || !page.writable,
               onClick: () => page.setEditing({ id: profile.id, name: profile.name, access: profile.access ?? '' }),
             }, t('rename')),
             h('button', {
@@ -579,7 +590,7 @@ window.__ModuleLoader__.load({
               type: 'button',
               className: 'relay-button',
               'data-variant': 'danger',
-              disabled: busy,
+              disabled: busy || !page.writable,
               onClick: () => page.setConfirming(profile.id),
             }, t('remove')),
           ),
@@ -597,8 +608,16 @@ window.__ModuleLoader__.load({
               'aria-label': t('name'),
               onChange: (event) => page.setEditing({ id: profile.id, name: event.target.value, access: editing.access }),
               onKeyDown: (event) => {
-                if (event.key === 'Enter') page.saveEdit(profile)
-                if (event.key === 'Escape') page.setEditing(null)
+                if (event.key === 'Enter') {
+                  if (editing.name.trim() !== '') page.saveEdit(profile)
+                }
+                if (event.key === 'Escape') {
+                  // The Settings dialog closes on an unprevented Escape; this
+                  // edit's Escape must cancel only the edit.
+                  event.preventDefault()
+                  event.stopPropagation()
+                  page.setEditing(null)
+                }
               },
             }),
             h('select', {
@@ -613,7 +632,13 @@ window.__ModuleLoader__.load({
             ),
           ),
           h('div', { className: 'relay-actions' },
-            h('button', { type: 'button', className: 'relay-button', 'data-variant': 'primary', disabled: busy, onClick: () => page.saveEdit(profile) }, t('save')),
+            h('button', {
+              type: 'button',
+              className: 'relay-button',
+              'data-variant': 'primary',
+              disabled: busy || !page.writable || editing.name.trim() === '',
+              onClick: () => page.saveEdit(profile),
+            }, t('save')),
             h('button', { type: 'button', className: 'relay-button', disabled: busy, onClick: () => page.setEditing(null) }, t('cancel')),
           ),
         ))
@@ -628,7 +653,7 @@ window.__ModuleLoader__.load({
               className: 'relay-button',
               onClick: () => page.copyToken(profile.id, token),
             }, page.copied === profile.id ? t('copied') : t('copy')),
-            h('button', { type: 'button', className: 'relay-button', disabled: busy, onClick: () => page.rotate(profile) }, t('rotate')),
+            h('button', { type: 'button', className: 'relay-button', disabled: busy || !page.writable, onClick: () => page.rotate(profile) }, t('rotate')),
           ),
           h('span', { className: 'relay-warn' }, t('tokenWarning')),
         ))
@@ -636,9 +661,9 @@ window.__ModuleLoader__.load({
 
       if (isConfirming) {
         rows.push(h('div', { className: 'relay-row', key: 'confirm' },
-          h('span', { className: 'relay-hint' }, t('confirmRemove')),
+          h('span', { className: 'relay-hint', role: 'alert' }, t('confirmRemove')),
           h('div', { className: 'relay-actions' },
-            h('button', { type: 'button', className: 'relay-button', 'data-variant': 'danger', disabled: busy, onClick: () => page.remove(profile) }, t('remove')),
+            h('button', { type: 'button', className: 'relay-button', 'data-variant': 'danger', disabled: busy || !page.writable, autoFocus: true, onClick: () => page.remove(profile) }, t('remove')),
             h('button', { type: 'button', className: 'relay-button', disabled: busy, onClick: () => page.setConfirming(null) }, t('cancel')),
           ),
         ))
@@ -670,6 +695,30 @@ window.__ModuleLoader__.load({
       const [confirming, setConfirming] = React.useState(null)
       const [revealed, setRevealed] = React.useState(null)
       const [copied, setCopied] = React.useState(null)
+      const alive = React.useRef(true)
+      const generation = React.useRef(0)
+      const timers = React.useRef(new Map())
+      const copiedTimer = React.useRef(null)
+
+      /** Wait, but let unmount clear the timer and release the loop to exit. */
+      const wait = React.useCallback((ms) => new Promise((resolve) => {
+        const timer = setTimeout(() => {
+          timers.current.delete(timer)
+          resolve()
+        }, ms)
+        timers.current.set(timer, resolve)
+      }), [])
+
+      React.useEffect(() => () => {
+        alive.current = false
+        generation.current += 1
+        for (const [timer, resolve] of timers.current) {
+          clearTimeout(timer)
+          resolve()
+        }
+        timers.current.clear()
+        if (copiedTimer.current !== null) clearTimeout(copiedTimer.current)
+      }, [])
 
       // Every string is resolved through `t` at render time, so following the
       // app's language is just a re-render: subscribe to the locale snapshot and
@@ -684,8 +733,10 @@ window.__ModuleLoader__.load({
       )
 
       const load = React.useCallback(async () => {
+        const generationAtStart = ++generation.current
         try {
           const value = await callApi('state')
+          if (!alive.current || generationAtStart !== generation.current) return
           setState(value)
           setError(null)
           // Offer the first workspace and the first access level until the user
@@ -698,7 +749,7 @@ window.__ModuleLoader__.load({
             access: current.access,
           }))
         } catch (failure) {
-          setError(messageOf(failure))
+          if (alive.current && generationAtStart === generation.current) setError(messageOf(failure))
         }
       }, [])
 
@@ -710,29 +761,36 @@ window.__ModuleLoader__.load({
        * short retries converge without showing a spinner that never stops.
        */
       const refreshSoon = React.useCallback(async () => {
+        const generationAtStart = ++generation.current
         for (let attempt = 0; attempt < 6; attempt += 1) {
-          await new Promise((resolve) => { setTimeout(resolve, 300 * (attempt + 1)) })
+          await wait(300 * (attempt + 1))
+          if (!alive.current || generationAtStart !== generation.current) return
           try {
             const value = await callApi('state')
+            if (!alive.current || generationAtStart !== generation.current) return
             setState(value)
+            setError(null)
             return
           } catch {
             /* the plugin row is still coming back up */
           }
         }
-      }, [])
+      }, [wait])
 
       const mutate = React.useCallback(async (method, payload, done) => {
+        generation.current += 1
         setBusy(true)
         setError(null)
         setNotice(null)
         try {
           const value = await callApi(method, payload)
+          if (!alive.current) return false
           if (value && Array.isArray(value.profiles)) setState(value)
           setNotice(done)
           void refreshSoon()
           return true
         } catch (failure) {
+          if (!alive.current) return false
           if (failure?.code !== 'network') {
             setError(messageOf(failure))
             return false
@@ -740,16 +798,20 @@ window.__ModuleLoader__.load({
           // The transport died mid-answer. The write most likely landed, because
           // the only thing that tears the route down is the save itself, so read
           // the truth back instead of reporting a failure that may not exist.
+          let confirmed = false
           try {
-            setState(await callApi('state'))
+            const value = await callApi('state')
+            if (!alive.current) return false
+            setState(value)
             setNotice(done)
+            confirmed = true
           } catch {
-            setError(messageOf(failure))
+            if (alive.current) setError(messageOf(failure))
           }
           void refreshSoon()
-          return true
+          return confirmed
         } finally {
-          setBusy(false)
+          if (alive.current) setBusy(false)
         }
       }, [refreshSoon])
 
@@ -780,19 +842,30 @@ window.__ModuleLoader__.load({
       }
 
       const page = {
-        t, busy, editing, confirming, revealed, copied,
+        t, busy, editing, confirming, revealed, copied, writable: state.writable,
         presets: state.presets,
         // The shared address: the bearer picks the profile, so every row shows
         // the same one. A profile's own path still works; it is just not the
         // address to hand out.
         endpointUrl: state.endpoint?.publicUrl ?? state.endpoint?.localUrl ?? null,
         setEditing, setConfirming, setRevealed,
-        copyToken: (id, token) => {
-          // A failed clipboard write is not worth a panel of its own: the token
-          // is on screen and selectable either way.
-          try { void navigator.clipboard?.writeText(token) } catch { /* not available */ }
+        copyToken: async (id, token) => {
+          // Only show “Copied.” after the write succeeded; the token is on
+          // screen and selectable either way, so a refusal needs no panel.
+          const clipboard = navigator.clipboard
+          if (typeof clipboard?.writeText !== 'function') return
+          try {
+            await clipboard.writeText(token)
+          } catch {
+            return
+          }
+          if (!alive.current) return
           setCopied(id)
-          setTimeout(() => { setCopied(null) }, 2000)
+          if (copiedTimer.current !== null) clearTimeout(copiedTimer.current)
+          copiedTimer.current = setTimeout(() => {
+            copiedTimer.current = null
+            if (alive.current) setCopied(null)
+          }, 2000)
         },
         reveal: async (profile) => {
           setError(null)
@@ -804,6 +877,7 @@ window.__ModuleLoader__.load({
           }
         },
         rotate: async (profile) => {
+          if (!state.writable) return
           setBusy(true)
           setError(null)
           try {
@@ -817,6 +891,7 @@ window.__ModuleLoader__.load({
           }
         },
         saveEdit: async (profile) => {
+          if (!state.writable || editing?.name.trim() === '') return
           const payload = { id: profile.id, name: editing?.name ?? profile.name }
           // An empty select means "keep this Harness's default", which is an
           // explicit clear, not an absent field.
@@ -825,6 +900,7 @@ window.__ModuleLoader__.load({
           if (ok) setEditing(null)
         },
         remove: async (profile) => {
+          if (!state.writable) return
           const ok = await mutate('remove', { id: profile.id }, t('removed'))
           if (ok) {
             setConfirming(null)

@@ -20,6 +20,13 @@ import { StringDecoder } from 'node:string_decoder'
 const PROTOCOL_VERSION = '2025-06-18'
 const MAX_BODY_BYTES = 8 * 1024 * 1024
 const DEFAULT_REQUEST_TIMEOUT_MS = 900_000
+const PACKAGE_VERSION = (() => {
+  try {
+    return JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version ?? '0.0.0'
+  } catch {
+    return '0.0.0'
+  }
+})()
 const DEFAULT_INSTRUCTIONS = 'DeepSeek Harness tools, relayed. Call tools/list, then tools/call with a name it returned. '
   + 'Every call runs through Harness execution, so approvals, workspace scope and logging apply to the '
   + 'Harness’s own tools.'
@@ -63,8 +70,13 @@ export function bearerOf(header) {
  */
 export function hostIsLocal(host) {
   if (typeof host !== 'string' || host === '') return false
-  const name = host.replace(/:\d+$/, '').toLowerCase()
-  return name === '127.0.0.1' || name === 'localhost' || name === '[::1]' || name === '::1'
+  const value = host.trim().toLowerCase()
+  // IPv6 authorities must be bracketed in an HTTP Host header, with an optional
+  // port. Accepting bare `::1:<port>` let the port-stripping regex turn a
+  // malformed authority into a loopback name.
+  if (value === '::1') return true
+  if (value.startsWith('[')) return /^\[::1\](?::\d+)?$/.test(value)
+  return /^(?:127\.0\.0\.1|localhost)(?::\d+)?$/.test(value)
 }
 
 const rpcError = (id, code, message) => ({ jsonrpc: '2.0', id: id ?? null, error: { code, message } })
@@ -160,7 +172,7 @@ export function createRelayServer(options) {
           result: {
             protocolVersion: PROTOCOL_VERSION,
             capabilities: { tools: { listChanged: false } },
-            serverInfo: { name: 'relay-mcp', version: '0.2.0' },
+            serverInfo: { name: 'relay-mcp', version: PACKAGE_VERSION },
             // The bridge states the sandbox this profile actually runs under; a Host
             // that supplies nothing still gets a truthful minimum. It may be a
             // function, because the preset in force is only known once the

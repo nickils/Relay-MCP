@@ -1,6 +1,7 @@
 import { after, before, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
+import { readFileSync } from 'node:fs'
 import { connect } from 'node:net'
 import { bearerOf, createRelayServer, hostIsLocal, projectResult } from '../relay-server.mjs'
 
@@ -8,6 +9,7 @@ const PORT = 53991
 const TOKEN = 'test-token-value'
 const PATH = '/relay'
 const URL_ = `http://127.0.0.1:${PORT}${PATH}`
+const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
 
 /** A stand-in Harness registry: records calls, never touches a real tool. */
 const calls = []
@@ -50,6 +52,8 @@ describe('relay-server', () => {
     assert.equal(hostIsLocal('127.0.0.1:53090'), true)
     assert.equal(hostIsLocal('localhost:53090'), true)
     assert.equal(hostIsLocal('[::1]:53090'), true)
+    assert.equal(hostIsLocal('::1'), true)
+    assert.equal(hostIsLocal('::1:53090'), false, 'an unbracketed IPv6 authority is malformed')
     assert.equal(hostIsLocal('relay.example'), false)
     assert.equal(hostIsLocal('127.0.0.1.evil.example'), false)
     assert.equal(hostIsLocal(undefined), false)
@@ -76,6 +80,7 @@ describe('relay-server', () => {
     assert.equal(res.status, 200)
     assert.equal(res.json.result.protocolVersion, '2025-06-18')
     assert.equal(res.json.result.serverInfo.name, 'relay-mcp')
+    assert.equal(res.json.result.serverInfo.version, manifest.version)
     assert.equal(res.json.result.capabilities.tools.listChanged, false)
     // No instructions on the bridge: the transport states the truthful minimum.
     assert.match(res.json.result.instructions, /tools\/list/)

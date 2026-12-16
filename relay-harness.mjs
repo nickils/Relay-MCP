@@ -249,6 +249,15 @@ export function createProfileHarness(ctx, options) {
   let failure
   /** Identity (title, access) is settled once per Host process, not on every call. */
   let identified = false
+  /** Calls currently inside callTool; the quiet timer must never close a turn under one. */
+  let activeCalls = 0
+  /** Set once the Host starts tearing this row down: refuse new work and abort in-flight calls. */
+  let closing = false
+  /** One promise for close(), so repeated calls all wait for the same drain. */
+  let closePromise
+  /** Calls are serialized: the Harness agent allows one maintenance window at a time. */
+  let callQueue = Promise.resolve()
+  const shutdown = new AbortController()
   /**
    * The burst currently being recorded into the Session log:
    * `{ agent, turn, step, timer }`, or undefined while nothing is running.
@@ -370,7 +379,29 @@ export function createProfileHarness(ctx, options) {
     if (session.snapshotEvents(0).some((event) => event.type === 'turn/start')) return
     record(agent, 'turn/start', { turn: 1 })
     record(agent, 'turn/end', { turn: 1, reason: { kind: 'completed' } })
+    syncTurnCounter(agent, 1)
     log('opened a first, empty turn so the sidebar lists the chat')
+  }
+
+  /**
+   * Keep the loop's in-memory turn counter in step with a turn written here.
+   *
+   * The loop captures `lastTurn` when it is constructed and advances it only
+   * when it opens a turn itself. The empty first turn and relay-recorded bursts
+   * are appended directly to the Session, so without this a later local prompt
+   * would open the same turn number again and the v4 reader would reject the
+   * duplicate. The field exists on the current loop implementation; the guarded
+   * access keeps a Host without it working as before.
+   */
+  function syncTurnCounter(agent, turn) {
+    try {
+      const phase = agent?.phase
+      if (phase !== null && typeof phase === 'object' && typeof phase.lastTurn === 'number' && turn > phase.lastTurn) {
+        phase.lastTurn = turn
+      }
+    } catch (error) {
+      log(`cannot resync the turn counter (${messageOf(error)})`)
+    }
   }
 
   /**
@@ -507,46 +538,74 @@ export function createProfileHarness(ctx, options) {
       })
   }
 
+  /**
+   * Queue one call behind the previous one. Two relayed calls can arrive at once
+   * from an MCP client, but `agent.runMaintenance` allows a single window and
+   * throws on a second one. Serializing keeps a burst in one turn and makes
+   * parallel clients work instead of failing.
+   */
+  function callTool(name, args, signal) {
+    if (closing) return Promise.reject(new Error('this Relay profile is shutting down'))
+    const run = callQueue.then(() => callToolNow(name, args, signal))
+    callQueue = run.then(() => undefined, () => undefined)
+    return run
+  }
+
   /** Execute one call through the Host pipeline under the profile's Agent. */
-  async function callTool(name, args, signal) {
+  async function callToolNow(name, args, signal) {
+    if (closing) throw new Error('this Relay profile is shutting down')
     // The listing is not the only gate: a caller that guesses a hidden name must
     // be refused here too, not merely have it missing from `tools/list`.
     if (typeof name !== 'string' || name === '') throw new Error('a relayed call needs a tool name')
     if (!offers(name)) throw new Error(`tool ${JSON.stringify(name)} is not offered to this Relay profile`)
-    const agent = await resolveAgent()
-    return agent.runMaintenance(async (maintenanceSignal) => {
-      const operation = signal === undefined ? maintenanceSignal : AbortSignal.any([signal, maintenanceSignal])
-      const callId = `relay-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
-      const argumentsJson = JSON.stringify(args ?? {})
-      let coordinates = openBurst(agent)
-      if (coordinates !== undefined) {
-        // A call is only logged when its request could be advertised first.
-        if (!announceCall(agent, coordinates, callId, name, argumentsJson)) coordinates = undefined
-      }
-      try {
-        const batch = await ctx.agents.withInitiator(agent, () => ctx.tools.execute({
-          calls: [{ type: 'tool-call', id: callId, name, arguments: argumentsJson }],
-          agent,
-          signal: operation,
-          // `log` is what commits the call into the profile chat's turn. The
-          // batch appends `tool/call` at dispatch and `tool/result` at commit,
-          // so the chat sees the same rows the registry produced.
-          ...(coordinates === undefined ? {} : { log: coordinates }),
-        }))
-        const outcome = batch?.results?.[0]
-        if (outcome === undefined) throw new Error(`the tool registry returned no outcome for ${name}`)
-        return outcome.result
-      } catch (error) {
-        // The announcement is already durable. A call that never started, or one
-        // that started and never reported, would leave the log unreadable on the
-        // next resume, so close it here exactly the way the loop's own repair does.
-        if (coordinates !== undefined) await closeUnfinishedCall(agent, coordinates, callId)
-        throw error
-      } finally {
-        // A burst is ended by quiet, not by a single call finishing.
-        if (coordinates !== undefined) scheduleIdleClose()
-      }
-    })
+    activeCalls += 1
+    // Starting a call stops the quiet timer; it is armed again only when the
+    // queue reaches zero. A call that outlives turnIdleMs used to get its turn
+    // closed underneath it, and its tool/result then landed outside an open turn.
+    scheduleIdleClose()
+    try {
+      const agent = await resolveAgent()
+      if (closing) throw new Error('this Relay profile is shutting down')
+      return await agent.runMaintenance(async (maintenanceSignal) => {
+        const signals = [maintenanceSignal, shutdown.signal]
+        if (signal !== undefined) signals.push(signal)
+        const operation = signals.length === 1 ? signals[0] : AbortSignal.any(signals)
+        const callId = `relay-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+        const argumentsJson = JSON.stringify(args ?? {})
+        let coordinates = openBurst(agent)
+        if (coordinates !== undefined) {
+          // A call is only logged when its request could be advertised first.
+          if (!announceCall(agent, coordinates, callId, name, argumentsJson)) coordinates = undefined
+        }
+        try {
+          const batch = await ctx.agents.withInitiator(agent, () => ctx.tools.execute({
+            calls: [{ type: 'tool-call', id: callId, name, arguments: argumentsJson }],
+            agent,
+            signal: operation,
+            // `log` is what commits the call into the profile chat's turn. The
+            // batch appends `tool/call` at dispatch and `tool/result` at commit,
+            // so the chat sees the same rows the registry produced.
+            ...(coordinates === undefined ? {} : { log: coordinates }),
+          }))
+          const outcome = batch?.results?.[0]
+          if (outcome === undefined) throw new Error(`the tool registry returned no outcome for ${name}`)
+          return outcome.result
+        } catch (error) {
+          // The announcement is already durable. A call that never started, or one
+          // that started and never reported, would leave the log unreadable on the
+          // next resume, so close it here exactly the way the loop's own repair does.
+          if (coordinates !== undefined) await closeUnfinishedCall(agent, coordinates, callId)
+          throw error
+        } finally {
+          // A burst is ended by quiet, not by a single call finishing.
+          scheduleIdleClose()
+        }
+      })
+    } finally {
+      activeCalls -= 1
+      // Only the last queued call arms the timer.
+      scheduleIdleClose()
+    }
   }
 
   /**
@@ -674,6 +733,7 @@ export function createProfileHarness(ctx, options) {
       }, { surfaceOp: 'append' })
       record(agent, 'step/start', { turn, step })
       burst = { agent, turn, step, timer: undefined }
+      syncTurnCounter(agent, turn)
       scheduleIdleClose()
       log(`opened turn ${turn}`)
       return { turn, step }
@@ -694,6 +754,10 @@ export function createProfileHarness(ctx, options) {
   function scheduleIdleClose() {
     if (burst === undefined) return undefined
     clearTimeout(burst.timer)
+    burst.timer = undefined
+    // Quiet means no call is in flight, not merely that no call finished in the
+    // last interval. The call's own finally re-arms this when the queue drains.
+    if (activeCalls > 0) return undefined
     // A timer per call would keep the Host alive; unref and re-arm instead.
     const timer = setTimeout(() => finishBurst(), turnIdleMs)
     timer.unref?.()
@@ -703,7 +767,7 @@ export function createProfileHarness(ctx, options) {
 
   /** Close the open step and turn, on quiet or on plugin disposal. */
   function finishBurst() {
-    if (burst === undefined) return
+    if (burst === undefined || activeCalls > 0) return
     const { agent, turn, step, timer } = burst
     burst = undefined
     clearTimeout(timer)
@@ -747,8 +811,22 @@ export function createProfileHarness(ctx, options) {
     callTool,
     /** The access level actually in force, once the profile's Agent is live. */
     currentAccess,
-    /** Close an open burst; the Host plugin calls this on unload. */
-    close: () => { finishBurst() },
+    /**
+     * Drain in-flight work, then close the open burst. The Host plugin awaits
+     * this on unload: closing the turn while a tool call is still running made
+     * the call commit its result outside an open turn and corrupted the log.
+     */
+    close: () => {
+      if (closePromise === undefined) {
+        closing = true
+        shutdown.abort(new Error('this Relay profile is shutting down'))
+        closePromise = (async () => {
+          await callQueue.catch(() => undefined)
+          finishBurst()
+        })()
+      }
+      return closePromise
+    },
     /** Small, safe snapshot for the endpoint's health route. */
     stats: () => ({
       session: live === undefined ? 'not connected' : sessionId,

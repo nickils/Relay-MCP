@@ -3,8 +3,8 @@
 [![CI](https://github.com/nickils/Relay-MCP/actions/workflows/test.yml/badge.svg)](https://github.com/nickils/Relay-MCP/actions/workflows/test.yml)
 [![npm](https://img.shields.io/npm/v/dsh-relay-mcp.svg)](https://www.npmjs.com/package/dsh-relay-mcp)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![DeepSeek Harness](https://img.shields.io/badge/DeepSeek%20Harness-0.3.0--rc.1-4d6bfe)](https://github.com/deepseek-ai/deepseek-harness)
-[![Engine](https://img.shields.io/badge/node-%E2%89%A520.3-3c873a.svg)](package.json)
+[![DeepSeek Harness](https://img.shields.io/badge/DeepSeek%20Harness-0.3.0--rc.2-4d6bfe)](https://github.com/deepseek-ai/deepseek-harness)
+[![Engine](https://img.shields.io/badge/node-%E2%89%A524.22.3-3c873a.svg)](package.json)
 [![Listed on dsh-plugin.org](https://dsh-plugin.org/badges/listed.svg)](https://dsh-plugin.org/plugins/nickils/relay-mcp)
 
 **Give a remote agent your Harness's tools — not your machine's trust.** Relay exposes a DeepSeek
@@ -27,12 +27,12 @@ turn, message or prompt is ever generated on this side.
 | **Sandboxed by default** | `workspace-write` unless you say otherwise, and the endpoint's `initialize` tells the remote agent exactly that — including that reads are never confined, and how to ask you for a one-shot escalation. |
 | **A public address, without a tunnel** | A shared relay is built in: on first start the plugin enrolls this machine and you hand out `<publicUrl>/<installId>/relay/` — one address for the whole installation, with the bearer choosing the profile. The plugin runs the outbound bridge itself, in the background with no console window and no scheduled task, and restarts it if it dies. The connection is outbound, so no port forwarding and no hostname that changes after a reboot. |
 | **Speaks your language** | The settings page, the inert composer's placeholder and the plugin's own entry follow the Harness language setting. Every language the Harness ships is translated — English, 简体中文, 日本語, Español, Français, Deutsch, Русский, Português — and anything else falls back to English. Nothing to configure. |
-| **Nothing to build** | Plain ES modules. No bundler, no dependencies, no build step — and 147 tests. |
+| **Nothing to build** | Plain ES modules. No bundler, no dependencies, no build step — and 160 tests. |
 
 ## Install
 
-Requires **DeepSeek Harness 0.3.0-rc.1** in that line and Node.js 20.3+. There is no build step and
-there are no runtime dependencies.
+Requires **DeepSeek Harness 0.3.0-rc.2** in that line, and Node.js matching DSH's own engine range
+(`^24.22.3 || >=26.13.1`). There is no build step and there are no runtime dependencies.
 
 ```bash
 dsh plugin --profile web add dsh-relay-mcp
@@ -251,18 +251,17 @@ Two things it will not do:
 
 - **It never writes assistant text.** The remote model's words are not transmitted over MCP, and inventing
   them would put fiction in your log. A recorded turn has requests and tools, and no reply.
-- **It never joins a turn that is already open.** If you send a prompt into that chat and the agent loop
-  starts its own turn, relayed calls still run, but they are **not recorded** — putting their steps into
-  somebody else's turn would forge that turn's history. They are not replayed afterwards either, so a call
-  that ran while a local turn was open is invisible in the log.
+- **It never joins a turn that is already open.** The composer is inert in a Relay chat, but if another
+  client starts a local prompt there, relayed calls are refused while that turn runs rather than written
+  into it; after the local turn ends they continue and the turn counter stays in step.
 
 If a call throws after its request was recorded, the harness closes the pair the way the loop's own repair
 does (an ordinary failure when the call started, the format's `TOOL_NOT_STARTED` repair when it did not),
 because a dangling announcement is exactly the corruption described above.
 
 The context meter in that chat shows no reading, and that is the truth: nothing is sent to a model from
-this side, so there is no prompt pressure or route capacity to report. The composer and the rest of the
-bar keep working normally.
+this side, so there is no prompt pressure or route capacity to report. The rest of the bar keeps working
+normally; the composer is inert (see below).
 
 Set `turnMode: false` to keep the chat untouched and run every call silently.
 
@@ -283,9 +282,9 @@ with its workspace, access level, chat and endpoint, and it is the only place a 
 one name is stored and the chat title follows it instead of drifting.
 
 A new profile **chooses its workspace**: pick an existing workspace or browse for a folder. There is no
-default, because guessing would put somebody's chat in a folder they never chose. The id is derived from
-the name (`Work agent` → `work-agent`, and `work-agent-2` if taken) and becomes both the chat's Session id
-and its public path. Saving the profile opens its chat at once, in the workspace you picked.
+default, because guessing would put somebody's chat in a folder they never chose. The id is a slug from
+the name plus eight random characters (`Work agent` → `work-agent-k3f9qd2m`), and becomes both the chat's
+Session id and its public path. Saving the profile opens its chat at once, in the workspace you picked.
 
 Each row shows the address to give a remote agent — the same one for every profile, since the token chooses
 which profile answers: `<publicUrl>/<installId>/relay/` when published, `http://127.0.0.1:53090/relay/`
@@ -299,9 +298,9 @@ and bearer exactly as it does at startup: there is no second, drifting copy of t
 
 Deleting a profile stops its endpoint, **deletes its bearer file** so a stale secret does not outlive it,
 and archives its chat — a chat with an inert composer and nobody behind it is a dead row in the sidebar.
-Creating a profile resumes that arrangement from the other side: a chat of the same name that was archived
-is brought back, its Session is flushed to disk, and the chat is attached to its Workspace and given its
-first turn — so the sidebar lists it without waiting for the first tool call.
+Creating a profile always mints a new id, so it gets a new chat; a hand-written config that reuses an old
+profile id reuses that archived Session, which is unarchived and attached to its Workspace and given its
+first turn so the sidebar lists it without waiting for the first tool call.
 
 The two directions are kept in sync. Archiving a profile's chat from the sidebar — the one menu action a
 plugin cannot remove — **removes the profile**, because that is what archiving its only chat means. The Host
@@ -367,7 +366,8 @@ confined, and how to ask. Two limits come from the Host rather than from this pl
   relayed profile at the same access level — the endpoint file's own note says the same thing.
 - Bearers are 32 random bytes, compared by SHA-256 digest in constant time before any protocol handling;
   nothing is answered unauthenticated except `GET /health`, which reports paths, counters and profile
-  names and never a token. Nothing is ever logged.
+  names and never a token. No bearer, request body or tool payload is logged; lifecycle diagnostics go to
+  stderr and the bridge keeps `<dsh home>/mcp/bridge.log` with relayed paths/statuses and connection errors.
 - `tools/call` only accepts names the registry **currently** lists — no stale names reach execution — and
   only runs them through the profile's Agent (`withInitiator` + `runMaintenance`), so Harness keeps
   ownership of validation, approval, sandbox policy, workspace scope and logging.
@@ -424,7 +424,7 @@ like a colleague with that profile's access.
 
 Working: bearer-gated endpoint, profile Sessions with resume, turn mode, a composer that is closed for
 Relay chats, per-profile access stated to the remote agent, profile management from Settings, self
-enrollment with the shared relay, one public path per installation, per-profile exclusions, 147 tests.
+enrollment with the shared relay, one public path per installation, per-profile exclusions, 160 tests.
 
 Not built yet: the model-picker marker, and removing Archive / Fork / Rename from a Relay chat's sidebar
 menu — those are built-in `ui-workspace` contributions a plugin cannot take away.
@@ -433,24 +433,27 @@ menu — those are built-in `ui-workspace` contributions a plugin cannot take aw
 
 | | |
 |---|---|
-| DeepSeek Harness | `^0.3.0-rc.1`, declared in `engines.dsh` and verified against 0.3.0-rc.1 |
-| Node.js | 20.3+ — no native modules; the suite runs on Node 20 and 22 in CI |
-| Platform | Windows, macOS, Linux. The plugin supervises the optional public transport's bridge as a child process on every platform; the launcher script is only for running it by hand |
+| DeepSeek Harness | `^0.3.0-rc.2`, declared in `engines.dsh` and verified against 0.3.0-rc.2 |
+| Node.js | `^24.22.3 \|\| >=26.13.1` — the same range DSH requires; no native modules; CI runs Node 24 and 26 |
+| Platform | Windows, macOS and Linux; CI runs Windows. The plugin supervises the optional public transport's bridge as a child process, using Node's built-in WebSocket |
 | Runtime dependencies | none, and no build step |
 
 ## What it touches
 
 - **Network** — binds `127.0.0.1:<port>` (53090 by default) and nothing wider: the bind address is
-  validated as loopback and a request whose `Host` is not loopback is refused. Egress exists only if
-  you publish: the bridge dials the Cloudflare Worker **you** deploy, over WSS. No telemetry, no
-  third-party API, no analytics.
+  validated as loopback and a request whose `Host` is not loopback is refused. Unless `publicUrl: ''`,
+  the plugin contacts the relay at `publicUrl` to enroll and keeps an outbound WSS bridge to it. The
+  default is the shared relay at `https://mcp.relay-mcp.workers.dev`, operated for this plugin; point
+  `publicUrl` at your own Cloudflare Worker to avoid it. No telemetry or analytics.
 - **Files** — reads the profile's tool registry and runs tools through the Harness. Writes one bearer
-  per profile to `<dsh home>/mcp/relay-<id>.json` (`0600` in a `0700` directory) and one Session per
-  profile under the workspace you choose. Nothing else on disk is touched by the plugin itself; the
+  per profile to `<dsh home>/mcp/relay-<id>.json` (`0600` in a `0700` directory), plus `relay-install.json`,
+  `bridge.json`, `bridge.log` (and `bridge.json.unreadable` if a move finds an unreadable file) in
+  `<dsh home>/mcp/`, and one Session per profile under the workspace you choose. It creates each profile's
+  `cwd` if missing and edits this row's configuration through the config editor when Settings saves. The
   tools it exposes can of course write wherever your sandbox allows, which is the point.
 - **Approvals** — unchanged by the plugin. A remote call that wants to leave the sandbox raises the
   ordinary approval card in that profile's Relay chat, and you answer it there.
-- **Never** — a model turn, a prompt, or an API key. Turn mode does record tool calls, their arguments
+- **Never** — a model turn of its own, a prompt, or an API key. Turn mode does record tool calls, their arguments
   and their output in the profile's own chat; that log is the chat's, written by the Harness under its own
   session, not a copy made for the relay.
 
@@ -464,9 +467,8 @@ menu — those are built-in `ui-workspace` contributions a plugin cannot take aw
 npm test                       # node --test test/index.mjs, no runtime dependencies
 ```
 
-A new test file is imported from `test/index.mjs`. That index exists because `node --test` takes a
-**glob** on Node 22+ and a **directory** on Node 20, and neither accepts the other — the explicit entry
-point runs the same suite on both, and on CI.
+A new test file is imported from `test/index.mjs`. That explicit entry point runs the same suite on every
+supported Node line (the directory-versus-glob defaults of `node --test` vary across Node versions).
 
 Two tools inspect a persisted Session log, which is where a Relay chat's own record lives:
 

@@ -1,5 +1,59 @@
 # Changelog
 
+## 1.0.5
+
+- **DSH 0.3.0-rc.2 support.** `engines.dsh` is now `^0.3.0-rc.2`, the declared compatibility table
+  names rc.2, and the Node engine and CI now mirror DSH's own `^24.22.3 || >=26.13.1` requirement.
+  The rc.1→rc.2 Host API delta touched only the retired Computer Use bundle; every surface this plugin
+  calls was rechecked against the installed rc.2 sources.
+- **Editing a profile no longer wipes the rest of the row config.** `configEditor.edit` commits exactly
+  what its callback returns, and the settings write returned only `{ profiles }`. Saving a rename or a
+  new profile erased `port`, `host`, `publicUrl`, `bridge` and `mcpTools`, so a loopback-only
+  installation could silently re-enrol with the shared relay and `mcpTools: false` could flip back on.
+  The write now preserves the current config object and replaces only `profiles`.
+- **A tool call longer than `turnIdleMs` no longer corrupts the chat log.** The quiet timer was armed
+  before the call ran, so a call exceeding 60 seconds had its turn ended underneath it; the eventual
+  `tool/result` then landed outside an open turn and the Session would not resume. The timer now runs
+  only between calls, never while one is in flight.
+- **Reloading or unloading during a call no longer closes its turn early.** The row cleanup now aborts
+  and drains in-flight calls before appending `step/end` and `turn/end`.
+- **Overlapping MCP calls are serialized instead of failing.** `agent.runMaintenance` permits one active
+  window; two parallel `tools/call` requests used to reject the second with `already has active work`.
+  Calls are queued per profile and stay in one recorded turn.
+- **A local prompt after a Relay burst keeps its turn number.** Plugin-written turns did not advance the
+  loop's in-memory `lastTurn`, so a later prompt could try to open an already-used turn number. The
+  counter is kept in step through a guarded field, and the README now describes local prompts accurately.
+- **Settings page fixes.** Preset labels read the catalog's `name` field (they were always the raw
+  values); Escape in the rename editor cancels only the edit instead of closing Settings; write controls
+  respect a read-only Host; the composer block is released when the plugin unloads; a failed state
+  read-back no longer reports a save as successful and closes the form; overlapping refreshes cannot
+  overwrite newer state and their timers are cleared on unmount; stale errors clear after a successful
+  retry; “Copied.” appears only after the clipboard write succeeds; a blank rename cannot be submitted;
+  and the remove confirmation is announced and focused.
+- **Enrollment repairs and safer credential writes.** Changing the listener port or host while keeping
+  the same relay now updates `bridge.json`'s `localUrl` without rotating the token; a credential with a
+  missing installation id re-enrols instead of dialling an unregistered path; credential files are
+  written to a temporary file and renamed atomically.
+- **Worker request limits are now real.** The Worker streams the request body and stops at the byte
+  cap instead of buffering up to Cloudflare's limit with `request.text()`; the pending-call slot is
+  reserved before the first `await`, so concurrent requests cannot all pass the ceiling. A 205 answer
+  now carries no body, the close handshake completes, the server version comes from `package.json`, and
+  malformed unbracketed IPv6 `Host` values are refused.
+- **Worker routing stops unauthenticated object creation when the legacy token is retired.** Unknown
+  installation ids are rejected by the shared registry before `HUB.get(...).fetch()` can create an
+  object; the bridge hash is also persisted in the installation's own object on first use. `/bridge`
+  requires a WebSocket upgrade before reaching the object. While `ALLOW_LEGACY_BRIDGE_TOKEN` remains
+  accepted, pre-registration installations must still be reachable, so the deployment should set it to
+  `"false"` once none remain.
+- **Bridge hardening.** Local responses are capped at 16 MiB before being sent as one WebSocket frame
+  (an oversized tool result previously killed the whole socket); answers are sent only on the socket
+  that received the request; redirects are not followed; the fallback `localUrl` now points at port
+  53090 and must be a loopback URL; and the bridge reports a clear error on a runtime without global
+  WebSocket.
+- **Documentation corrected.** The shared relay is described as the default egress rather than “only if
+  you deploy”; the files the plugin writes, the logging promise, profile-id derivation, recreated
+  profiles and the platform claim now match the code.
+
 ## 1.0.4
 
 - **The bridge calls this endpoint, not whatever address a frame names.** A forwarded path was resolved

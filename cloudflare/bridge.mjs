@@ -85,9 +85,55 @@ function installIdOf() {
 
 const installId = installIdOf()
 
-const localUrl = config.localUrl ?? 'http://127.0.0.1:53083/mcp'
+const localUrl = config.localUrl ?? 'http://127.0.0.1:53090'
+{
+  let parsed
+  try {
+    parsed = new URL(localUrl)
+  } catch {
+    throw new Error('bridge.json "localUrl" must be a loopback http:// URL')
+  }
+  if (parsed.protocol !== 'http:' || !['127.0.0.1', 'localhost', '[::1]'].includes(parsed.hostname)) {
+    throw new Error('bridge.json "localUrl" must be a loopback http:// URL')
+  }
+}
 
 const socketUrl = `${worker.replace(/^https:/, 'wss:')}/${installId}/bridge?token=${encodeURIComponent(config.bridgeToken)}`
+
+/** Largest local response body sent as one WebSocket frame. */
+const MAX_RESPONSE_BYTES = 16 * 1024 * 1024
+
+/**
+ * Read a local response with a ceiling.
+ *
+ * The platform closes a WebSocket that receives a message over 32 MiB, which
+ * fails every pending call and forces a reconnect. A huge tool result used to
+ * be buffered with `response.text()` and sent as one frame, taking the whole
+ * transport down for every profile. Stop before that.
+ */
+async function readResponseText(response, maxBytes) {
+  if (response.body === null || response.body === undefined) return ''
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let text = ''
+  let bytes = 0
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      bytes += value.byteLength
+      if (bytes > maxBytes) {
+        await reader.cancel().catch(() => {})
+        throw new Error(`the tool response is larger than ${maxBytes} bytes and cannot be relayed in one frame`)
+      }
+      text += decoder.decode(value, { stream: true })
+    }
+    text += decoder.decode()
+    return text
+  } finally {
+    reader.releaseLock?.()
+  }
+}
 
 let attempts = 0
 let socket
@@ -118,8 +164,11 @@ async function handle(frame) {
       method: frame.method ?? 'POST',
       headers,
       body: frame.body,
+      // Only the configured origin is a target. A redirect is not followed:
+      // it could leave that origin and turn the bridge into a proxy.
+      redirect: 'manual',
     })
-    const body = await response.text()
+    const body = await readResponseText(response, MAX_RESPONSE_BYTES)
     const responseHeaders = {}
     response.headers.forEach((value, name) => {
       responseHeaders[name] = value
@@ -134,21 +183,25 @@ async function handle(frame) {
 }
 
 function connect() {
-  socket = new WebSocket(socketUrl)
-  socket.addEventListener('open', () => {
+  if (typeof WebSocket !== 'function') {
+    throw new Error('the relay bridge needs a Node.js runtime with global WebSocket (Node.js 22.4 or newer)')
+  }
+  const ws = new WebSocket(socketUrl)
+  socket = ws
+  ws.addEventListener('open', () => {
     attempts = 0
     log(`connected to ${worker}/${installId}/bridge — serving ${localUrl}`)
     clearInterval(keepAlive)
     keepAlive = setInterval(() => {
       try {
-        socket.send(JSON.stringify({ kind: 'ping' }))
+        ws.send(JSON.stringify({ kind: 'ping' }))
       } catch {
         // The close handler owns reconnection.
       }
     }, 30_000)
     keepAlive.unref?.()
   })
-  socket.addEventListener('message', (event) => {
+  ws.addEventListener('message', (event) => {
     let frame
     try {
       frame = JSON.parse(typeof event.data === 'string' ? event.data : String(event.data))
@@ -158,17 +211,20 @@ function connect() {
     if (frame?.kind !== 'request') return
     void handle(frame).then((answer) => {
       try {
-        socket.send(JSON.stringify(answer))
+        // Answer on the socket that received the request. A reconnect may have
+        // replaced the module-level `socket` while the local call was running,
+        // and an old answer must not be sent on the new connection.
+        if (ws.readyState === 1) ws.send(JSON.stringify(answer))
       } catch (error) {
         log(`cannot answer ${frame.id}: ${error instanceof Error ? error.message : String(error)}`)
       }
     })
   })
-  socket.addEventListener('close', (event) => {
+  ws.addEventListener('close', (event) => {
     clearInterval(keepAlive)
     scheduleReconnect(`code ${event.code}`)
   })
-  socket.addEventListener('error', () => {
+  ws.addEventListener('error', () => {
     // 'close' always follows; log only once per failure.
   })
 }

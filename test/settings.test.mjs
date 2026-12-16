@@ -81,11 +81,18 @@ function mount(overrides = {}) {
     }),
     save: async (change) => {
       // The plugin sends a change, and the Host applies it to the document the
-      // file holds at write time; the mock applies it to the live state.
-      const patch = typeof change === 'function' ? change(state) : change
-      saved.push(patch)
-      if (Array.isArray(patch.profiles)) state.profiles = patch.profiles
-      if (typeof patch.mcpTools === 'boolean') state.mcpTools = patch.mcpTools
+      // file holds at write time. A function must return the complete config —
+      // `configEditor.edit` commits exactly that object and does not merge. The
+      // plugin's own `save` wraps an object patch into `{ ...current, ...patch }`.
+      if (typeof change === 'function') {
+        const complete = change(state)
+        saved.push(complete)
+        for (const key of Object.keys(state)) delete state[key]
+        Object.assign(state, complete)
+      } else {
+        saved.push(change)
+        Object.assign(state, change)
+      }
     },
     canSave: () => true,
     workspaces: () => [{ id: 'ws-1', title: 'work', path: 'C:\\work' }],
@@ -183,6 +190,28 @@ describe('profile configuration rules', () => {
 
   it('refuses a UNC workspace', () => {
     assert.throws(() => requireWorkspace('\\\\server\\share'), /local directory/)
+    assert.throws(
+      () => validateConfig({ profiles: [{ id: 'work', cwd: '\\\\server\\share' }] }),
+      /must use a local workspace/,
+    )
+  })
+
+  it('refuses malformed profile lists and per-profile turn settings', () => {
+    assert.throws(() => validateConfig({ profiles: 'work' }), /profiles must be a list/)
+    assert.throws(
+      () => validateConfig({ profiles: [{ id: 'work', cwd: 'C:\\work', turnMode: 'yes' }] }),
+      /turnMode must be true or false/,
+    )
+    for (const turnIdleMs of [0, -1, 1.5, '60000']) {
+      assert.throws(
+        () => validateConfig({ profiles: [{ id: 'work', cwd: 'C:\\work', turnIdleMs }] }),
+        /turnIdleMs must be a positive integer/,
+      )
+    }
+    assert.throws(
+      () => validateConfig({ profiles: [{ id: 'a'.repeat(81), cwd: 'C:\\work' }] }),
+      /longer than 80 characters/,
+    )
   })
 
   it('defaults the installation-wide MCP-tools switch to on', () => {
@@ -211,6 +240,9 @@ describe('profile configuration rules', () => {
     assert.equal(validateConfig({ publicUrl: 'http://127.0.0.1:8787', profiles: [] }).publicUrl, 'http://127.0.0.1:8787')
     assert.equal(validateConfig({ publicUrl: 'http://localhost:8787', profiles: [] }).publicUrl, 'http://localhost:8787')
     for (const value of ['http://relay.example', 'http://192.168.1.10:8787', 'http://127.0.0.1.evil.example']) {
+      assert.throws(() => validateConfig({ publicUrl: value, profiles: [] }), /must be an https:\/\/ URL/, value)
+    }
+    for (const value of ['https://', 'https://user:pass@relay.example']) {
       assert.throws(() => validateConfig({ publicUrl: value, profiles: [] }), /must be an https:\/\/ URL/, value)
     }
   })
@@ -503,5 +535,32 @@ describe('settings API', () => {
       body.value.profiles.map((profile) => profile.id),
       mounted.saved[0].profiles.map((profile) => profile.id),
     )
+  })
+
+  it('keeps every other row field when a profile is edited', async () => {
+    // configEditor.edit replaces the row config with the callback's return
+    // value. Returning only { profiles } erased port, host, publicUrl, bridge
+    // and mcpTools on the first profile edit.
+    const initial = {
+      port: 53091,
+      host: '::1',
+      publicUrl: '',
+      bridge: false,
+      mcpTools: false,
+      profiles: [{ id: 'main', name: 'main', cwd: 'C:\\work' }],
+    }
+    const { route, state, saved } = mount({ config: () => ({ ...initial }) })
+    const { status, body } = await call(route, 'update', { id: 'main', name: 'Renamed' })
+    assert.equal(status, 200)
+    assert.equal(body.ok, true)
+    assert.deepEqual(saved[0], {
+      ...initial,
+      profiles: [{ id: 'main', name: 'Renamed', cwd: 'C:\\work' }],
+    })
+    assert.equal(state.port, 53091)
+    assert.equal(state.host, '::1')
+    assert.equal(state.publicUrl, '')
+    assert.equal(state.bridge, false)
+    assert.equal(state.mcpTools, false)
   })
 })

@@ -2,7 +2,7 @@ import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { createRelay, selectForwardHeaders } from '../cloudflare/relay-core.js'
 import { relayTarget } from '../cloudflare/target.mjs'
-import { relayResponse } from '../cloudflare/worker.js'
+import { InstallRegistry, readRequestBody, relayResponse } from '../cloudflare/worker.js'
 
 describe('the bridge must not invent a credential', () => {
   it('forwards no Authorization when the client sent none', () => {
@@ -140,5 +140,50 @@ describe('a bridge answer the platform cannot carry', () => {
     const response = relayResponse({ status: 204, headers: {}, body: 'should not be here' })
     assert.equal(response.status, 204)
     assert.equal(await response.text(), '')
+  })
+
+  it('also sends no body with a 205', async () => {
+    const response = relayResponse({ status: 205, headers: {}, body: 'should not be here' })
+    assert.equal(response.status, 205)
+    assert.equal(await response.text(), '')
+  })
+})
+
+describe('request bodies stop at the byte cap', () => {
+  it('reads a body within the cap', async () => {
+    const request = new Request('https://relay.example/relay', {
+      method: 'POST',
+      body: JSON.stringify({ hello: 'world' }),
+    })
+    assert.equal(await readRequestBody(request, 100), '{"hello":"world"}')
+  })
+
+  it('cancels a body over the cap instead of buffering it', async () => {
+    const request = new Request('https://relay.example/relay', {
+      method: 'POST',
+      body: 'x'.repeat(100),
+    })
+    await assert.rejects(() => readRequestBody(request, 10), /request body too large/)
+  })
+})
+
+describe('the shared registration registry', () => {
+  it('answers whether an installation was registered without creating anything', async () => {
+    const storage = new Map()
+    const registry = new InstallRegistry({
+      storage: {
+        put: async (key, value) => { storage.set(key, value) },
+        get: async (key) => storage.get(key),
+      },
+    }, {})
+    const registered = await registry.fetch(new Request('https://registry.internal/register', {
+      method: 'POST',
+      body: JSON.stringify({ installId: 'AbCdEf12GhIj', hash: 'hash-value' }),
+    }))
+    assert.equal(registered.status, 200)
+    const known = await registry.fetch(new Request('https://registry.internal/exists?id=AbCdEf12GhIj'))
+    assert.deepEqual(await known.json(), { exists: true })
+    const unknown = await registry.fetch(new Request('https://registry.internal/exists?id=MissingInstall1'))
+    assert.deepEqual(await unknown.json(), { exists: false })
   })
 })

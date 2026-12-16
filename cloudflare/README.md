@@ -78,12 +78,15 @@ Two details matter for what an open endpoint can be talked into:
   create installations from their own addresses, which is somebody else's capacity spent on them.
 - **A registration costs a storage key, not an object.** Before the registry, `/register` instantiated a
   Durable Object per request; now the per-installation object is created by the first bridge that
-  connects, and installations that never connect leave nothing behind but one string.
+  connects, and installations that never connect leave nothing behind but one string. Once
+  `ALLOW_LEGACY_BRIDGE_TOKEN=false`, a path naming an id the registry does not know is refused before
+  the object can be created.
 
 The deployment-wide `BRIDGE_TOKEN` is still accepted for installations from before per-install tokens.
 Set `ALLOW_LEGACY_BRIDGE_TOKEN=false` once none are left — a global secret next to an open `/register` is
 the widest thing in this design. `GET /health` reports `legacyTokenAccepted`, so the deployment says out
-loud whether it still honours that secret.
+loud whether it still honours that secret. While it remains accepted, the unknown-installation routing
+guard is off: an installation from before the registry has no registry entry to find.
 
 Everything is bounded, in the object that can actually see the traffic:
 
@@ -92,7 +95,9 @@ Everything is bounded, in the object that can actually see the traffic:
 - **Relayed requests**: 300 a minute for one installation, counted in its own object. Cloudflare's
   rate-limit binding is per isolate, and a burst is spread across isolates — measured, a 330-request
   burst passed a 300/min binding untouched — so the binding is an edge filter, not the ceiling.
-- **Calls waiting on the bridge**: `MAX_PENDING` (32). Each is a promise and a timer in the object.
+- **Calls waiting on the bridge**: `MAX_PENDING` (32). Each request reserves a slot before its body is
+  read, so concurrent uploads cannot all pass the check. The body itself is streamed and stops at
+  `MAX_BODY_BYTES`.
 
 Running it by hand still works, for debugging:
 
@@ -105,8 +110,10 @@ The script exits on its own if the plugin's copy already holds the guard port.
 It reads `%USERPROFILE%\.dsh\mcp\bridge.json` (or the path given as the first argument):
 
 ```json
-{ "worker": "https://<your-worker>.workers.dev", "bridgeToken": "<BRIDGE_TOKEN>" }
+{ "worker": "https://<your-worker>.workers.dev", "bridgeToken": "<BRIDGE_TOKEN>", "localUrl": "http://127.0.0.1:53090" }
 ```
+
+`localUrl` defaults to `http://127.0.0.1:53090` and must be a loopback `http://` URL.
 
 and logs to `<dsh home>/mcp/bridge.log`. The MCP bearer is **not** stored here: the bridge reads the
 endpoint file the plugin publishes, so a token lives in exactly one place.

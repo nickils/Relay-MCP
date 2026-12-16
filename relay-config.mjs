@@ -23,6 +23,9 @@ import { isAbsolute } from 'node:path'
  */
 export const PROFILE_ID = /^[a-z0-9][a-z0-9_-]*$/
 
+/** Longest profile id: it becomes part of a Session id and an endpoint file name. */
+export const PROFILE_ID_MAX = 80
+
 /** Longest profile name this plugin will store without making the sidebar ugly. */
 export const NAME_MAX = 64
 
@@ -72,11 +75,17 @@ export function validateConfig(config) {
   const port = Number(config.port ?? 53090)
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error(`relay-mcp: invalid port ${String(config.port)}`)
 
-  const profiles = Array.isArray(config.profiles) ? config.profiles : []
+  if (config.profiles !== undefined && !Array.isArray(config.profiles)) {
+    throw new Error('relay-mcp: profiles must be a list')
+  }
+  const profiles = config.profiles ?? []
   const seen = new Set()
   for (const profile of profiles) {
     if (typeof profile?.id !== 'string' || !PROFILE_ID.test(profile.id)) {
       throw new Error(`relay-mcp: each profile needs an id matching [a-z0-9_-], got ${JSON.stringify(profile?.id)}`)
+    }
+    if (profile.id.length > PROFILE_ID_MAX) {
+      throw new Error(`relay-mcp: profile id ${profile.id} is longer than ${PROFILE_ID_MAX} characters`)
     }
     if (seen.has(profile.id)) throw new Error(`relay-mcp: duplicate profile id ${profile.id}`)
     seen.add(profile.id)
@@ -87,6 +96,9 @@ export function validateConfig(config) {
         `relay-mcp: profile ${profile.id} must name the workspace it belongs to — set cwd to that workspace's `
         + `absolute directory, got ${JSON.stringify(profile.cwd)}`,
       )
+    }
+    if (/^[\\/]{2}/.test(profile.cwd.trim())) {
+      throw new Error(`relay-mcp: profile ${profile.id} must use a local workspace, got ${JSON.stringify(profile.cwd)}`)
     }
     if (profile.name !== undefined && (typeof profile.name !== 'string' || profile.name.trim() === '')) {
       throw new Error(`relay-mcp: profile ${profile.id} has an empty name`)
@@ -105,6 +117,13 @@ export function validateConfig(config) {
       // A bare string used to be accepted and then spread into the exclusion set
       // character by character, which silently replaced the default floor.
       throw new Error(`relay-mcp: profile ${profile.id} exclude must be a list of tool names`)
+    }
+    if (profile.turnMode !== undefined && typeof profile.turnMode !== 'boolean') {
+      throw new Error(`relay-mcp: profile ${profile.id} turnMode must be true or false`)
+    }
+    if (profile.turnIdleMs !== undefined
+      && (!Number.isSafeInteger(profile.turnIdleMs) || profile.turnIdleMs <= 0)) {
+      throw new Error(`relay-mcp: profile ${profile.id} turnIdleMs must be a positive integer`)
     }
   }
   const host = config.host ?? '127.0.0.1'
@@ -206,8 +225,16 @@ export function effectiveMcpTools(profile, settings) {
  */
 export function isRelayUrl(value) {
   if (typeof value !== 'string' || value === '') return false
-  if (/^https:\/\//i.test(value)) return true
-  return /^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d{1,5})?(?:[/?#]|$)/i.test(value)
+  let url
+  try {
+    url = new URL(value)
+  } catch {
+    return false
+  }
+  if (url.username !== '' || url.password !== '') return false
+  if (url.protocol === 'https:') return url.hostname !== ''
+  return url.protocol === 'http:'
+    && (url.hostname === '127.0.0.1' || url.hostname === 'localhost' || url.hostname === '[::1]')
 }
 
 /**

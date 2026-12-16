@@ -211,7 +211,12 @@ export function installSettings(hooks) {
         validateConfig({ ...current, profiles })
         return profiles
       })
-      return { profiles: written }
+      // `configEditor.edit` commits exactly what this callback returns; it does
+      // not merge. Returning only the profile list used to erase port, host,
+      // publicUrl, bridge and mcpTools the first time a profile was edited, so a
+      // deliberately loopback-only installation could silently re-enrol with the
+      // shared relay. Keep every other field in the row.
+      return { ...(current ?? {}), profiles: written }
     })
     return written ?? hooks.config().profiles
   }

@@ -14,12 +14,13 @@
 #                answers at /relay/<id>, so its address does not move when
 #                another profile is added or removed.
 #   publicUrl    the https origin a public relay publishes that port under; a
-#                profile's public endpoint is <publicUrl>/<install>/relay/. Left out,
-#                the settings page shows the loopback address and says so.
+#                profile's public endpoint is <publicUrl>/<install>/relay/. Left
+#                out, the shared relay is used and this machine enrolls itself;
+#                an explicit '' keeps the profile on loopback only.
 #   bridge       run the reverse bridge as a child of the Harness while this row
-#                is active (default true). It needs <dsh home>/mcp/bridge.json from
-#                the deployment, starts without a console window, and restarts if
-#                it dies. false leaves the transport to whatever else supervises it.
+#                is active (default true). Enrollment writes the bridge.json it
+#                reads; it starts without a console window and restarts if it dies.
+#                false leaves the transport to whatever else supervises it.
 #   mcpTools     offer tools answered by other MCP servers to every profile
 #                (default true). The Tools switch in Settings writes this; a
 #                profile's own mcpTools key overrides it either way.

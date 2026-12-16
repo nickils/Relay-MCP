@@ -8,12 +8,13 @@ on:
 jobs:
   node:
     # The plugin is developed and verified on Windows: the config rules accept
-    # drive-letter paths, and the public transport ships a cmd-based bridge.
+    # drive-letter paths and the test fixtures use them. A supported DSH release
+    # currently runs on Node 24.22.3+ or Node 26.13.1+.
     runs-on: windows-latest
     strategy:
       fail-fast: false
       matrix:
-        node: ['20', '22']
+        node: ['24', '26']
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

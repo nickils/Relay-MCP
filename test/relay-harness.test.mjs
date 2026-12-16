@@ -175,14 +175,22 @@ describe('createProfileHarness', () => {
       { name: 'pwsh', description: 'Run a command' },
       { name: 'mcp__Obsidian-Vault__write_note', description: 'Write a note' },
       { name: 'list_mcp_resources', description: 'List resources' },
+      { name: 'list_mcp_resource_templates', description: 'List resource templates' },
       { name: 'read_mcp_resource', description: 'Read a resource' },
       { name: 'create_goal', description: 'Keep working across rounds' },
+      { name: 'update_goal', description: 'Update a goal' },
       { name: 'team_task_create', description: 'Start work elsewhere' },
     ]
     const open = createProfileHarness(ctx, { profileId: 'main', cwd: 'C:\\work\\main' })
     assert.deepEqual(
       (await open.listTools()).map((tool) => tool.name),
-      ['pwsh', 'mcp__Obsidian-Vault__write_note', 'list_mcp_resources', 'read_mcp_resource'],
+      [
+        'pwsh',
+        'mcp__Obsidian-Vault__write_note',
+        'list_mcp_resources',
+        'list_mcp_resource_templates',
+        'read_mcp_resource',
+      ],
       'a goal or team-board tool stays out even with connector tools in',
     )
 
@@ -197,6 +205,14 @@ describe('createProfileHarness', () => {
     // read the same other programs: the switch has to take them too.
     await assert.rejects(
       () => closed.callTool('read_mcp_resource', {}, undefined),
+      /is not offered to this Relay profile/,
+    )
+    await assert.rejects(
+      () => closed.callTool('list_mcp_resource_templates', {}, undefined),
+      /is not offered to this Relay profile/,
+    )
+    await assert.rejects(
+      () => closed.callTool('create_goal', {}, undefined),
       /is not offered to this Relay profile/,
     )
   })
@@ -225,6 +241,7 @@ describe('createProfileHarness', () => {
 /** A Host stub whose Agent has a Session that records every appended event. */
 function turnStub({ boundary = { openTurnStartSeq: null, lastTurn: 0 } } = {}) {
   const appended = []
+  let maintenanceActive = false
   const session = {
     append: (type, data, opts) => {
       appended.push({ type, data, opts, seq: appended.length })
@@ -234,7 +251,15 @@ function turnStub({ boundary = { openTurnStartSeq: null, lastTurn: 0 } } = {}) {
     async readEvents() { return appended.map((event) => ({ ...event, data: event.data })) },
   }
   const agent = {
-    async runMaintenance(operation) { return operation(new AbortController().signal) },
+    async runMaintenance(operation) {
+      if (maintenanceActive) throw new Error(`agent "main" already has active work`)
+      maintenanceActive = true
+      try {
+        return await operation(new AbortController().signal)
+      } finally {
+        maintenanceActive = false
+      }
+    },
     session,
   }
   const state = { appended, executes: [], boundary }
@@ -343,6 +368,89 @@ describe('turn mode', () => {
     const profile = createProfileHarness(ctx, { profileId: 'main', cwd: 'C:\\work\\main', turnIdleMs: 10_000 })
     await profile.callTool('pwsh', { command: 'echo hi' }, undefined)
     assert.deepEqual(state.appended[0].data, { turn: 8 })
+    profile.close()
+  })
+
+  it('does not close the turn while a tool call is still running', async () => {
+    const { ctx, state } = turnStub()
+    let started
+    let finish
+    const began = new Promise((resolve) => { started = resolve })
+    const gate = new Promise((resolve) => { finish = resolve })
+    ctx.tools.execute = async (input) => {
+      state.executes.push(input)
+      started()
+      await gate
+      return { results: [{ result: { isError: false, result: 'ran' } }] }
+    }
+    const profile = createProfileHarness(ctx, { profileId: 'main', cwd: 'C:\\work\\main', turnIdleMs: 5 })
+    const call = profile.callTool('pwsh', { command: 'sleep' }, undefined)
+    await began
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    assert.equal(types(state).includes('turn/end'), false, 'the idle timer must not close a turn under a running call')
+    assert.equal(profile.stats().turn?.number, 1)
+    finish()
+    await call
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    assert.deepEqual(types(state).slice(-2), ['step/end', 'turn/end'])
+  })
+
+  it('serializes overlapping calls instead of failing on an active maintenance window', async () => {
+    const { ctx, state } = turnStub()
+    let active = 0
+    let peak = 0
+    ctx.tools.execute = async (input) => {
+      state.executes.push(input)
+      active += 1
+      peak = Math.max(peak, active)
+      await new Promise((resolve) => setTimeout(resolve, 10))
+      active -= 1
+      return { results: [{ result: { isError: false, result: 'ran' } }] }
+    }
+    const profile = createProfileHarness(ctx, { profileId: 'main', cwd: 'C:\\work\\main', turnIdleMs: 10_000 })
+    await Promise.all([
+      profile.callTool('pwsh', { command: 'one' }, undefined),
+      profile.callTool('pwsh', { command: 'two' }, undefined),
+    ])
+    assert.equal(peak, 1, 'the Host allows one maintenance window, so the queue must not overlap calls')
+    assert.deepEqual(state.executes.map((run) => run.log), [{ turn: 1, step: 1 }, { turn: 1, step: 1 }])
+    assert.equal(types(state).filter((type) => type === 'turn/start').length, 1)
+    profile.close()
+  })
+
+  it('waits for an in-flight call before closing its turn', async () => {
+    const { ctx, state } = turnStub()
+    let started
+    let finish
+    const began = new Promise((resolve) => { started = resolve })
+    const gate = new Promise((resolve) => { finish = resolve })
+    ctx.tools.execute = async (input) => {
+      state.executes.push(input)
+      started()
+      await gate
+      return { results: [{ result: { isError: false, result: 'ran' } }] }
+    }
+    const profile = createProfileHarness(ctx, { profileId: 'main', cwd: 'C:\\work\\main', turnIdleMs: 10_000 })
+    const call = profile.callTool('pwsh', { command: 'long' }, undefined)
+    await began
+    let closed = false
+    const closing = profile.close().then(() => { closed = true })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    assert.equal(closed, false, 'close must wait for the in-flight call')
+    assert.equal(types(state).includes('turn/end'), false)
+    finish()
+    await call
+    await closing
+    assert.equal(closed, true)
+    assert.deepEqual(types(state).slice(-2), ['step/end', 'turn/end'])
+  })
+
+  it('keeps the loop turn counter in step after a relay burst', async () => {
+    const { ctx, state, agent } = turnStub({ boundary: { openTurnStartSeq: null, lastTurn: 7 } })
+    agent.phase = { kind: 'maintenance', lastTurn: 7 }
+    const profile = createProfileHarness(ctx, { profileId: 'main', cwd: 'C:\\work\\main', turnIdleMs: 10_000 })
+    await profile.callTool('pwsh', { command: 'echo hi' }, undefined)
+    assert.equal(agent.phase.lastTurn, 8)
     profile.close()
   })
 
