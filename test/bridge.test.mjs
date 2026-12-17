@@ -67,6 +67,13 @@ describe('bridge config', () => {
     assert.deepEqual(readBridgeConfig(join(dir, 'bridge.json')), DEPLOYED)
   })
 
+  it('reads the install id kept beside the bridge token', () => {
+    const dir = makeDir({ ...DEPLOYED, installId: 'CommittedId12' })
+    assert.equal(readBridgeConfig(join(dir, 'bridge.json')).installId, 'CommittedId12')
+    const malformed = makeDir({ ...DEPLOYED, installId: '../../etc' })
+    assert.equal(readBridgeConfig(join(malformed, 'bridge.json')).installId, undefined)
+  })
+
   it('treats a missing, malformed or incomplete file as "not deployed"', () => {
     const empty = makeDir()
     assert.equal(readBridgeConfig(join(empty, 'bridge.json')), null)

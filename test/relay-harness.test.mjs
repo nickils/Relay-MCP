@@ -263,6 +263,8 @@ function turnStub({ boundary = { openTurnStartSeq: null, lastTurn: 0 } } = {}) {
     session,
   }
   const state = { appended, executes: [], boundary }
+  const listeners = new Map()
+  state.listeners = listeners
   const ctx = {
     agents: {
       get: () => agent,
@@ -288,6 +290,11 @@ function turnStub({ boundary = { openTurnStartSeq: null, lastTurn: 0 } } = {}) {
       current: () => state.access ?? 'workspace-write',
       set: (_session, name) => { state.access = name; state.accessSets = (state.accessSets ?? 0) + 1 },
     },
+    on: (name, listener) => {
+      if (!listeners.has(name)) listeners.set(name, [])
+      listeners.get(name).push(listener)
+      return () => {}
+    },
   }
   return { ctx, state, agent }
 }
@@ -295,6 +302,41 @@ function turnStub({ boundary = { openTurnStartSeq: null, lastTurn: 0 } } = {}) {
 const types = (state) => state.appended.map((event) => event.type)
 
 describe('turn mode', () => {
+  it('closes a quiet relay burst before the loop opens its next turn for a local prompt', async () => {
+    // The loop's own turn counter starts at lastTurn + 1 when a local prompt
+    // wakes it. If the relay burst were still open at that moment the log would
+    // carry turn/start(2) under an open turn 1 and fail the v4 validator.
+    const { ctx, state, agent } = turnStub()
+    const profile = createProfileHarness(ctx, { profileId: 'main', cwd: 'C:\\work\\main', turnIdleMs: 10_000 })
+    await profile.callTool('pwsh', { command: 'echo hi' }, undefined)
+    assert.equal(profile.stats().turn?.number, 1)
+    for (const listener of state.listeners.get('agent/status') ?? []) listener({ agent, status: 'running' })
+    assert.deepEqual(types(state).slice(-2), ['step/end', 'turn/end'])
+    assert.deepEqual(state.appended.at(-1).data, { turn: 1, reason: { kind: 'completed' } })
+    assert.equal(profile.stats().turn, null, 'the loop may now open turn 2')
+  })
+
+  it('denies an excluded tool from inside a PTC program before it runs', async () => {
+    // Under a PTC root ctx.tools.getAll(agent) is only run_code; the program's
+    // bindings never pass through offers() as top-level names. The pre-execute
+    // guard is what enforces the floor and the MCP switch there.
+    const { ctx, state, agent } = turnStub()
+    const profile = createProfileHarness(ctx, { profileId: 'main', cwd: 'C:\\work\\main', mcpTools: false })
+    await profile.listTools()
+    const guard = state.listeners.get('tools/pre-execute')?.[0]
+    assert.equal(typeof guard, 'function')
+    let nextCalled = false
+    const decision = guard({ agent, name: 'subagent' }, async () => { nextCalled = true; return { kind: 'allow' } })
+    assert.equal(decision.kind, 'deny')
+    assert.match(decision.reason, /not offered/)
+    assert.equal(nextCalled, false, 'the call must not reach the registry')
+    const mcp = guard({ agent, name: 'mcp__notion__search' }, async () => ({ kind: 'allow' }))
+    assert.equal(mcp.kind, 'deny', 'mcpTools:false also covers program bindings')
+    const allowed = await guard({ agent, name: 'pwsh' }, async () => ({ kind: 'allow' }))
+    assert.equal(allowed.kind, 'allow')
+    profile.close()
+  })
+
   it('opens one turn with one step and hands its coordinates to the registry', async () => {
     const { ctx, state } = turnStub()
     const profile = createProfileHarness(ctx, { profileId: 'main', cwd: 'C:\\work\\main', turnIdleMs: 10_000 })

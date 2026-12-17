@@ -15,10 +15,13 @@
 import { createHash, timingSafeEqual } from 'node:crypto'
 import { createServer } from 'node:http'
 import { readFileSync } from 'node:fs'
-import { StringDecoder } from 'node:string_decoder'
 
 const PROTOCOL_VERSION = '2025-06-18'
 const MAX_BODY_BYTES = 8 * 1024 * 1024
+/** After refusing an oversized body, discard at most this much more before closing anyway. */
+const MAX_DRAIN_BYTES = 32 * 1024 * 1024
+/** And wait at most this long for a client to finish the upload it already started. */
+const DRAIN_TIMEOUT_MS = 2_000
 const DEFAULT_REQUEST_TIMEOUT_MS = 900_000
 const PACKAGE_VERSION = (() => {
   try {
@@ -80,6 +83,43 @@ export function hostIsLocal(host) {
 }
 
 const rpcError = (id, code, message) => ({ jsonrpc: '2.0', id: id ?? null, error: { code, message } })
+
+/**
+ * Let an uploader finish its write after its body was refused, discarding the
+ * rest within a bound, then resolve. Answering 413 while the client is still
+ * sending (or destroying the socket after breaking out of the body iterator)
+ * made fetch-style clients see ECONNRESET instead of the answer.
+ *
+ * @param {import('node:http').IncomingMessage} req
+ * @returns {Promise<void>}
+ */
+function drainOverflow(req) {
+  return new Promise((resolve) => {
+    let drained = 0
+    let settled = false
+    const done = () => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      req.off('data', onData)
+      req.off('end', done)
+      req.off('error', done)
+      req.off('close', done)
+      resolve()
+    }
+    const onData = (chunk) => {
+      drained += chunk.length
+      if (drained > MAX_DRAIN_BYTES) done()
+    }
+    const timer = setTimeout(done, DRAIN_TIMEOUT_MS)
+    timer.unref?.()
+    req.on('data', onData)
+    req.once('end', done)
+    req.once('error', done)
+    req.once('close', done)
+    req.resume()
+  })
+}
 
 /**
  * The instructions for one handshake.
@@ -144,6 +184,23 @@ export function createRelayServer(options) {
    * per-profile path stays valid for clients that already have it.
    */
   const basePath = options.basePath ?? '/relay'
+
+  /**
+   * One in-flight JSON-RPC request, so `notifications/cancelled` can stop it.
+   * The key is the route plus the id the client used: two profiles on this
+   * listener are separate JSON-RPC peers and their ids may collide.
+   */
+  const inFlight = new Map()
+  const requestKey = (route, id) => `${route.path}\u0000${typeof id}:${String(id)}`
+
+  /** Abort the request `id` on `route`, if it is still running, and drop its answer. */
+  function cancelRequest(route, id) {
+    const entry = inFlight.get(requestKey(route, id))
+    if (entry === undefined) return false
+    entry.cancelled = true
+    entry.abort.abort(new Error('request cancelled by the client'))
+    return true
+  }
 
   /**
    * The profile whose bearer this is. Every candidate is compared, so the
@@ -295,24 +352,42 @@ export function createRelayServer(options) {
     // client's problem, never the listener's.
     let raw = ''
     let bytes = 0
-    // Decode across chunks: a multi-byte character split by TCP would otherwise
-    // become U+FFFD, which changes tool arguments without telling anyone.
-    const decoder = new StringDecoder('utf8')
+    const chunks = []
+    let tooLarge = false
+    // Accumulate the bytes and decode once with a fatal decoder: an invalid
+    // sequence must refuse the request, not become U+FFFD inside a tool's
+    // arguments (a split multi-byte character across chunks is still valid).
+    // `destroyOnReturn: false` matters for the 413 below: returning from a
+    // plain `for await (chunk of req)` destroys the request stream and its
+    // socket before the answer is written, so an uploader saw ECONNRESET
+    // instead of the 413.
     try {
-      for await (const chunk of req) {
+      for await (const chunk of req.iterator({ destroyOnReturn: false })) {
         bytes += chunk.length
         // The cap is bytes on the wire, not UTF-16 units: 8 MiB of CJK text is
         // 24 MB, and counting `string.length` would let it through.
-        // `connection: close` so the client does not keep a socket that is about
-        // to be reset (it is still uploading) and reuse it for the next call.
-        if (bytes > MAX_BODY_BYTES) return json(res, 413, { error: 'body too large' }, { connection: 'close' })
-        raw += decoder.write(chunk)
+        if (bytes > MAX_BODY_BYTES) {
+          tooLarge = true
+          break
+        }
+        chunks.push(chunk)
       }
-      raw += decoder.end()
     } catch (error) {
       log(`relay request body was not readable: ${error instanceof Error ? error.message : String(error)}`)
       if (!res.headersSent) return json(res, 400, { error: 'request body was not readable' })
       return
+    }
+    if (tooLarge) {
+      // Stop reading at the cap, let the client finish the write it started
+      // (bounded), then answer and close this connection: an answer sent
+      // mid-upload was lost to an ECONNRESET on the client side.
+      await drainOverflow(req)
+      return json(res, 413, { error: 'body too large' }, { connection: 'close' })
+    }
+    try {
+      raw = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks))
+    } catch {
+      return json(res, 400, { error: 'request body is not valid UTF-8' })
     }
 
     let payload
@@ -328,8 +403,30 @@ export function createRelayServer(options) {
       const answers = []
       for (const message of batch) {
         if (!message || typeof message.method !== 'string') { answers.push(rpcError(message?.id, -32600, 'invalid request')); continue }
-        const answer = await dispatch(message, controller.signal, route)
-        if (answer !== undefined) answers.push(answer)
+        // A JSON-RPC notification has no `id`. It never gets an answer and never
+        // runs a tool; the one this endpoint understands is cancellation.
+        if (!Object.hasOwn(message, 'id') || message.id === undefined) {
+          if (message.method === 'notifications/cancelled') cancelRequest(route, message.params?.requestId)
+          continue
+        }
+        // Every request in a batch is answered on its own: one failing call
+        // must not swallow the answers of its neighbours. And every request can
+        // be cancelled from another POST while it is running.
+        const key = requestKey(route, message.id)
+        const entry = { abort: new AbortController(), cancelled: false }
+        inFlight.set(key, entry)
+        try {
+          const signal = AbortSignal.any([controller.signal, entry.abort.signal])
+          const answer = await dispatch(message, signal, route)
+          if (!entry.cancelled && answer !== undefined) answers.push(answer)
+        } catch (error) {
+          if (!entry.cancelled) {
+            const text = error instanceof Error ? error.message : String(error)
+            answers.push(rpcError(message.id, -32000, text))
+          }
+        } finally {
+          if (inFlight.get(key) === entry) inFlight.delete(key)
+        }
       }
       if (answers.length === 0) { res.writeHead(202); return res.end() }
       return json(res, 200, Array.isArray(payload) ? answers : answers[0])

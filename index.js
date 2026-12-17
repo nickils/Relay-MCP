@@ -37,33 +37,24 @@ const stderr = (message) => process.stderr.write(`relay-mcp: ${message}\n`)
 
 const messageOf = (error) => (error instanceof Error ? error.message : String(error))
 
-/** What a Relay install id looks like: short enough for a path, long enough to be unguessable. */
-const INSTALL_ID = /^[A-Za-z0-9_-]{8,64}$/
-
 /**
- * The id this installation is published under.
+ * The row config after one profile has been removed, keeping every other field.
  *
- * A public relay serves many installations from one origin, so a profile's
- * public path needs a segment that belongs to this install: two people calling a
- * profile "work" must not land on each other's tools. Random and stable, minted
- * once and kept beside the endpoint files.
+ * `configEditor.edit` commits exactly what its callback returns; it does not
+ * merge. Removing a profile that way must not drop `port`, `host`, `publicUrl`,
+ * `bridge` or `mcpTools` — a removed publicUrl would silently re-enrol the
+ * installation with the shared relay.
  *
- * @param {string} dir the Harness `mcp` directory
- * @returns {string}
+ * @param {Record<string, any> | undefined} current the config at write time
+ * @param {string} profileId the profile to drop
+ * @returns {Record<string, any>} the complete next row config
  */
-function ensureInstallId(dir) {
-  const file = join(dir, 'relay-install.json')
-  const existing = readJson(file)
-  if (existing !== undefined && typeof existing.installId === 'string' && INSTALL_ID.test(existing.installId)) {
-    return existing.installId
+export function withoutProfile(current, profileId) {
+  return {
+    ...(current ?? {}),
+    profiles: (Array.isArray(current?.profiles) ? current.profiles : [])
+      .filter((candidate) => candidate?.id !== profileId),
   }
-  const installId = randomBytes(12).toString('base64url')
-  writePrivateJson(file, {
-    installId,
-    note: 'This installation’s id inside the public relay URL. Do not share the whole path with anyone '
-      + 'you would not give the profile bearer to; it is a routing key, not a secret.',
-  })
-  return installId
 }
 
 /** Write a JSON file readable only by this user when the platform allows it. */
@@ -117,17 +108,12 @@ export function apply(ctx, config) {
   let publishable = false
 
   // A public relay serves many installations from one origin, so the address a
-  // profile is published under carries this install's own segment. Minted on
-  // first use and kept beside the endpoint files.
+  // profile is published under carries this install's own segment. Enrollment
+  // owns that id: minting a local one before asking the Worker produced an id
+  // the Worker had never registered, so the bridge dialled a path that could
+  // only answer 401. `enroll()` returns the id the Worker actually minted (or
+  // the one already kept in bridge.json).
   let installId
-  try {
-    mkdirSync(endpointDir, { recursive: true })
-    installId = ensureInstallId(endpointDir)
-  } catch (error) {
-    // Without it there is no public address to name; the profile still serves on
-    // loopback, which is the part that must never depend on this.
-    stderr(`cannot mint the install id (${messageOf(error)})`)
-  }
 
   /** The public path of one profile, or '' when this row is not published. */
   const publicPathFor = (id) => (
@@ -321,10 +307,7 @@ export function apply(ctx, config) {
     stderr(`profile ${profile.id}: its chat was archived, so the profile is removed`)
     // The list is resolved inside the write: this event is dispatched while the
     // registry is busy, and a snapshot from here could be stale by then.
-    void save((current) => ({
-      profiles: (Array.isArray(current?.profiles) ? current.profiles : [])
-        .filter((candidate) => candidate?.id !== profile.id),
-    }))
+    void save((current) => withoutProfile(current, profile.id))
       .catch((error) => stderr(`profile ${profile.id}: cannot remove it after its chat was archived (${messageOf(error)})`))
   })
 
@@ -408,15 +391,24 @@ let bridge = null
       for (const profile of settings.profiles) {
         const path = `/relay/${profile.id}`
         const file = endpointFile(profile.id)
-        const mcpTools = offersMcp(profile)
+        const entry = { sessionId: sessionIdFor(profile.id), running: false, error: null }
+        live.set(profile.id, entry)
 
         // The directory has to exist before the chat can join the Workspace that
         // owns it; whether one does is answered later, by the registry itself.
-        mkdirSync(profile.cwd, { recursive: true })
+        try {
+          mkdirSync(profile.cwd, { recursive: true })
+        } catch (error) {
+          // One unusable workspace (the path is a file, the drive is gone) used
+          // to abort this whole startup loop: no listener for any profile. It
+          // costs its own profile only.
+          entry.error = `cannot use the workspace ${profile.cwd}: ${messageOf(error)}`
+          stderr(`profile ${profile.id}: ${entry.error}`)
+          continue
+        }
 
+        const mcpTools = offersMcp(profile)
         const saved = ensureToken(file)
-        const entry = { sessionId: sessionIdFor(profile.id), running: false, error: null }
-        live.set(profile.id, entry)
 
         const harness = createProfileHarness(ctx, {
           profileId: profile.id,

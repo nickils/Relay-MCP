@@ -117,6 +117,49 @@ describe('a frame the socket cannot carry', () => {
   })
 })
 
+describe('a socket that is closing, replaced, or not the one the call went to', () => {
+  it('never attaches a socket the platform still lists while it is closing', () => {
+    const relay = createRelay({ timeoutMs: 1000 })
+    assert.equal(relay.attach({ readyState: 2, send() { throw new Error('closing') }, close() {} }), false)
+    assert.equal(relay.connected, false, 'a CLOSING socket is not a connected bridge')
+    assert.throws(() => relay.request({ method: 'POST', path: '/relay/work', headers: {}, body: 'x' }), /not connected/)
+  })
+
+  it('sends to one open socket — the newest — and ignores an answer from another', async () => {
+    // After a hibernation wake the old bridge socket can still be in the
+    // platform's list. Broadcasting to both let the old closing socket throw
+    // and reject the call; an answer from the replaced bridge must not settle it.
+    const relay = createRelay({ timeoutMs: 1000 })
+    const sent = []
+    const old = { readyState: 1, send(frame) { sent.push('old') }, close() {} }
+    const fresh = { readyState: 1, send(frame) { sent.push('fresh') }, close() {} }
+    relay.attach(old)
+    relay.attach(fresh)
+    const pending = relay.request({ method: 'POST', path: '/relay/work', headers: {}, body: 'x' })
+    assert.deepEqual(sent, ['fresh'])
+    relay.receive(old, JSON.stringify({ kind: 'response', id: '1', status: 200, headers: {}, body: 'stale' }))
+    assert.equal(relay.depth, 1, 'the replaced bridge cannot answer the live call')
+    relay.receive(fresh, JSON.stringify({ kind: 'response', id: '1', status: 200, headers: {}, body: 'ok' }))
+    assert.equal((await pending).body, 'ok')
+  })
+
+  it('falls back to an older open socket when the newest refuses the frame', async () => {
+    const relay = createRelay({ timeoutMs: 1000 })
+    let oldSent = 0
+    let closed = false
+    const old = { readyState: 1, send() { oldSent += 1 }, close() {} }
+    const broken = { readyState: 1, send() { throw new Error('message too large') }, close() { closed = true } }
+    relay.attach(old)
+    relay.attach(broken)
+    const pending = relay.request({ method: 'POST', path: '/relay/work', headers: {}, body: 'x' })
+    assert.equal(oldSent, 1, 'the open socket still gets the request')
+    assert.equal(closed, true, 'the socket that refused the frame is closed')
+    relay.receive(old, JSON.stringify({ kind: 'response', id: '1', status: 200, headers: {}, body: 'ok' }))
+    assert.equal((await pending).body, 'ok')
+    assert.equal(relay.connected, true)
+  })
+})
+
 describe('a bridge answer the platform cannot carry', () => {
   it('keeps the answer, dropping only what cannot be sent', async () => {
     // A value with a bare CR, a status outside 200–599, a body on a 204 — each

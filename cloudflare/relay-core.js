@@ -63,6 +63,8 @@ export function createRelay({ timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
   const sockets = new Set()
   const pending = new Map()
   let nextId = 1
+  /** A platform socket still listed while CLOSING cannot carry a frame. */
+  const isOpen = (socket) => typeof socket?.readyState !== 'number' || socket.readyState === 1
 
   /** Fail every waiting call, because the only socket that could answer is gone. */
   function failAll(reason) {
@@ -81,7 +83,13 @@ export function createRelay({ timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
   return {
     /** Register a socket that can carry frames. */
     attach(socket) {
+      // After a hibernation wake `getWebSockets()` can still list the replaced
+      // bridge's old socket while it is CLOSING. Attaching it made request()
+      // send to it, send() threw, and the first call after every idle period
+      // was lost. Only an OPEN socket is a bridge.
+      if (!isOpen(socket)) return false
       sockets.add(socket)
+      return true
     },
 
     /** Drop a socket and fail whatever it was expected to answer. */
@@ -116,6 +124,9 @@ export function createRelay({ timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
       if (frame?.kind !== 'response') return
       const entry = pending.get(frame.id)
       if (entry === undefined) return
+      // Only the socket the call was sent on may answer it: a late answer from
+      // a replaced bridge must not settle a call the live bridge is running.
+      if (entry.socket !== undefined && entry.socket !== socket) return
       pending.delete(frame.id)
       entry.resolve({ status: frame.status, headers: frame.headers, body: frame.body })
     },
@@ -127,6 +138,8 @@ export function createRelay({ timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
      * @throws when no bridge is attached, the socket drops, or the call times out.
      */
     request(request) {
+      // A socket that started closing after it was attached is not a bridge.
+      for (const socket of [...sockets]) if (!isOpen(socket)) dropSocket(socket)
       if (sockets.size === 0) throw new Error('the local bridge is not connected')
       const id = String(nextId++)
       const frame = JSON.stringify({
@@ -142,7 +155,8 @@ export function createRelay({ timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
           pending.delete(id)
           reject(new Error(`the local bridge did not answer within ${timeoutMs} ms`))
         }, timeoutMs)
-        pending.set(id, {
+        const entry = {
+          socket: undefined,
           resolve: (value) => {
             clearTimeout(timer)
             resolve(value)
@@ -151,25 +165,37 @@ export function createRelay({ timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
             clearTimeout(timer)
             reject(error)
           },
-        })
-        for (const socket of sockets) {
+        }
+        pending.set(id, entry)
+        // Send to ONE open socket — the most recently attached (accepted) one.
+        // Broadcasting made the old and the new bridge both execute the same
+        // call, and a closing socket's send() throw rejected the request even
+        // when the live bridge had already received it.
+        const failed = []
+        let lastError
+        for (const socket of [...sockets].reverse()) {
+          if (!isOpen(socket)) { failed.push(socket); continue }
           try {
             socket.send(frame)
+            entry.socket = socket
+            for (const dead of failed) dropSocket(dead)
+            return
           } catch (error) {
             // A frame above the platform's message ceiling cannot be sent at
             // all, and leaving the call pending meant it failed only at the
             // 15-minute timeout — while the socket still counted as connected,
             // so the local bridge never reconnected either. A send failure
-            // means this socket is done: drop it and fail its waiters now.
-            const reason = `the bridge socket refused the frame (${error instanceof Error ? error.message : String(error)})`
-            pending.delete(id)
-            clearTimeout(timer)
+            // means this socket is done: try any other open one, then fail.
+            lastError = error
+            failed.push(socket)
             try { socket.close(1011, 'send failed') } catch { /* already gone */ }
-            dropSocket(socket)
-            reject(new Error(reason))
-            return
           }
         }
+        const reason = `the bridge socket refused the frame (${lastError instanceof Error ? lastError.message : String(lastError)})`
+        pending.delete(id)
+        clearTimeout(timer)
+        for (const socket of failed) dropSocket(socket)
+        reject(new Error(reason))
       })
     },
   }

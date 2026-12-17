@@ -202,7 +202,7 @@ describe('profile configuration rules', () => {
       () => validateConfig({ profiles: [{ id: 'work', cwd: 'C:\\work', turnMode: 'yes' }] }),
       /turnMode must be true or false/,
     )
-    for (const turnIdleMs of [0, -1, 1.5, '60000']) {
+    for (const turnIdleMs of [0, -1, 1.5, '60000', 2_147_483_648]) {
       assert.throws(
         () => validateConfig({ profiles: [{ id: 'work', cwd: 'C:\\work', turnIdleMs }] }),
         /turnIdleMs must be a positive integer/,
@@ -231,6 +231,24 @@ describe('profile configuration rules', () => {
       'https://relay.example',
     )
     assert.throws(() => validateConfig({ publicUrl: 'relay.example', profiles: [] }), /must be an https:\/\/ URL/)
+  })
+
+  it('refuses a publicUrl with a path, query or fragment instead of publishing an unusable address', () => {
+    // `https://relay.example/?x=1/register` parses as a query, so enrollment
+    // would 404 and the URL the page hands out would be dead.
+    for (const value of [
+      'https://relay.example/base',
+      'https://relay.example/?tenant=x',
+      'https://relay.example/#frag',
+      'http://127.0.0.1:8787/dev',
+    ]) {
+      assert.throws(() => validateConfig({ publicUrl: value, profiles: [] }), /must be an origin/, value)
+    }
+    // Case and default-port spellings of the same origin are one relay.
+    assert.equal(
+      validateConfig({ publicUrl: 'HTTPS://Relay.Example.com:443/', profiles: [] }).publicUrl,
+      'https://relay.example.com',
+    )
   })
 
   it('accepts plain http only for a loopback development relay', () => {
@@ -502,6 +520,19 @@ describe('settings API', () => {
     const { body } = await call(route, 'tools', { mcpTools: true })
     assert.equal(body.value.mcpTools, true)
     assert.equal(state.mcpTools, true)
+  })
+
+  it('answers the switch from the value it wrote, not from the row it replaced', async () => {
+    // Saving restarts the row. The mounted handler still closes over the old
+    // row's config snapshot until the new instance starts, so reading the
+    // answer back from `hooks.config()` would report the previous value and
+    // the switch would snap back until the page re-read state.
+    const mounted = mount()
+    const stale = { ...mounted.state }
+    Object.assign(mounted.hooks, { config: () => stale })
+    const { body } = await call(mounted.route, 'tools', { mcpTools: false })
+    assert.equal(body.value.mcpTools, false)
+    assert.equal(mounted.state.mcpTools, false)
   })
 
   it('refuses a switch written as anything but a boolean', async () => {

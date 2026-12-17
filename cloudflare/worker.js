@@ -223,6 +223,9 @@ export class BridgeHub {
     // After a hibernation wake the constructor runs again with fresh in-memory
     // state, while the platform still holds the socket. Re-attach every socket
     // it kept, or the relay would look disconnected after every idle period.
+    // A replaced bridge's old socket may still be listed while it is CLOSING;
+    // relay.attach ignores those (send() on them throws), so the next call goes
+    // to the live socket instead of dying on the closed one.
     if (typeof ctx.getWebSockets === 'function') {
       for (const socket of ctx.getWebSockets()) this.relay.attach(socket)
     }
@@ -388,6 +391,9 @@ export class BridgeHub {
         // registry being reachable.
         try {
           await this.ctx.storage.put('bridgeTokenHash', registered)
+          // The hash came from the registry, so it is already there.
+          this.registryBackfilled = true
+          await this.ctx.storage.put('registryBackfilled', true)
         } catch (error) {
           console.error(`could not keep the bridge hash locally: ${error instanceof Error ? error.message : String(error)}`)
         }
@@ -431,13 +437,30 @@ export class BridgeHub {
   async backfillRegistry(hash) {
     const registry = this.env.REGISTRY
     if (registry === undefined || typeof registry.idFromName !== 'function' || this.installId === '') return
+    // Once the registry has this installation's hash there is nothing to add.
+    // Without this guard every bridge reconnect (a deploy or a fleet reconnect
+    // storm) POSTed /register again and consumed the shared registration budget
+    // that new machines need. The flag is persisted across hibernation.
+    if (this.registryBackfilled === undefined) {
+      try {
+        this.registryBackfilled = (await this.ctx.storage.get('registryBackfilled')) === true
+      } catch {
+        this.registryBackfilled = false
+      }
+    }
+    if (this.registryBackfilled) return
     try {
       const response = await registry.get(registry.idFromName(REGISTRY_NAME))
         .fetch(new Request('https://registry.internal/register', {
           method: 'POST',
           body: JSON.stringify({ installId: this.installId, hash }),
         }))
-      if (!response.ok) console.error(`registry backfill failed (${response.status})`)
+      if (!response.ok) {
+        console.error(`registry backfill failed (${response.status})`)
+        return
+      }
+      this.registryBackfilled = true
+      try { await this.ctx.storage.put('registryBackfilled', true) } catch { /* retried next reconnect */ }
     } catch (error) {
       console.error(`registry backfill failed: ${error instanceof Error ? error.message : String(error)}`)
     }
@@ -471,6 +494,19 @@ export class BridgeHub {
 
   /** Hibernation-API handler: one frame from the bridge. */
   webSocketMessage(socket, message) {
+    try {
+      const frame = JSON.parse(typeof message === 'string' ? message : String(message))
+      if (frame?.kind === 'ping') {
+        // The auto-response normally answers this without waking the object.
+        // This fallback keeps the bridge's liveness heartbeat honest on a
+        // runtime without setWebSocketAutoResponse: without a pong the bridge
+        // would recycle a healthy socket every 75 s.
+        try { socket.send('{"kind":"pong"}') } catch { /* the close handler detaches */ }
+        return
+      }
+    } catch {
+      /* not JSON: relay.receive ignores it too */
+    }
     this.relay.receive(socket, message)
   }
 
@@ -647,11 +683,22 @@ async function installationKnown(env, installId) {
     if (response.ok) {
       const { exists } = await response.json()
       if (exists === true) return true
+      // Definitively not in the shared registry: an installation that predates
+      // the registry is allowed only while the deployment-wide legacy token is
+      // still accepted.
+      return env.ALLOW_LEGACY_BRIDGE_TOKEN !== 'false'
     }
+    console.error(`registry existence lookup answered ${response.status}; routing on the local hash`)
   } catch (error) {
     console.error(`registry existence lookup failed: ${error instanceof Error ? error.message : String(error)}`)
   }
-  return env.ALLOW_LEGACY_BRIDGE_TOKEN !== 'false'
+  // The registry could not answer. Refusing here would turn one control-plane
+  // outage into 401 for every installation, including those whose bridge hash
+  // is stored in their own object. Let the object decide with its local hash:
+  // an unknown id still fails its token check, at the cost of creating an
+  // empty object. (The legacy flag is deliberately not consulted: this path is
+  // about keeping already-enrolled installations reachable.)
+  return true
 }
 
 /**

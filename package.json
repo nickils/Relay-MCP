@@ -1,6 +1,6 @@
 {
   "name": "dsh-relay-mcp",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "description": "Expose a DeepSeek Harness profile's tools to a remote MCP agent over one bearer-gated loopback endpoint; the Harness still runs every call, so sandbox, approvals and workspace apply",
   "type": "module",
   "main": "./index.js",
@@ -73,12 +73,12 @@
     },
     "compatibility": {
       "dshReleases": {
-        "0.3.0-rc.2": "compatible"
+        "0.3.0-rc.3": "compatible"
       }
     }
   },
   "engines": {
-    "dsh": "^0.3.0-rc.2",
+    "dsh": "^0.3.0-rc.3",
     "node": "^24.22.3 || >=26.13.1"
   },
   "scripts": {

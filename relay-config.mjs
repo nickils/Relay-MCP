@@ -122,8 +122,10 @@ export function validateConfig(config) {
       throw new Error(`relay-mcp: profile ${profile.id} turnMode must be true or false`)
     }
     if (profile.turnIdleMs !== undefined
-      && (!Number.isSafeInteger(profile.turnIdleMs) || profile.turnIdleMs <= 0)) {
-      throw new Error(`relay-mcp: profile ${profile.id} turnIdleMs must be a positive integer`)
+      && (!Number.isSafeInteger(profile.turnIdleMs) || profile.turnIdleMs <= 0 || profile.turnIdleMs > 2_147_483_647)) {
+      // Node clamps a larger setTimeout delay to 1 ms: the quiet window would
+      // close every burst almost immediately instead of after the configured time.
+      throw new Error(`relay-mcp: profile ${profile.id} turnIdleMs must be a positive integer no larger than 2147483647`)
     }
   }
   const host = config.host ?? '127.0.0.1'
@@ -264,7 +266,25 @@ function publicUrlOf(value) {
       + 'over that link',
     )
   }
-  return trimmed
+  // The relay origin is exactly scheme + host + optional port. A path, query
+  // or fragment would be glued in front of `/register` and `/<install>/relay/`
+  // — `https://relay.example/?x=1/register` parses as a query, never as the
+  // enrollment endpoint — so enrollment would 404 and the shown URL would be
+  // unusable. Return the canonical origin so case/default-port spellings of
+  // the same relay compare equal.
+  let url
+  try {
+    url = new URL(trimmed)
+  } catch {
+    throw new Error(`relay-mcp: publicUrl is not a URL, got ${JSON.stringify(value)}`)
+  }
+  if (url.pathname !== '/' || url.search !== '' || url.hash !== '') {
+    throw new Error(
+      `relay-mcp: publicUrl must be an origin (scheme, host, optional port) with no path, query or fragment, `
+      + `got ${JSON.stringify(value)}`,
+    )
+  }
+  return url.origin
 }
 
 /**

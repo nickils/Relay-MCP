@@ -59,7 +59,7 @@ const GUARD_BANNER = /^relay-bridge\b/
  * whole row over a file the user may simply not have created yet.
  *
  * @param {string} file
- * @returns {{ worker: string, bridgeToken: string, localUrl?: string } | null}
+ * @returns {{ worker: string, bridgeToken: string, localUrl?: string, installId?: string } | null}
  */
 export function readBridgeConfig(file) {
   let text
@@ -81,7 +81,18 @@ export function readBridgeConfig(file) {
   // publish under is exactly one the bridge can dial.
   if (!isRelayUrl(worker) || bridgeToken === '') return null
   const localUrl = typeof parsed.localUrl === 'string' && parsed.localUrl !== '' ? parsed.localUrl : undefined
-  return { worker, bridgeToken, ...(localUrl === undefined ? {} : { localUrl }) }
+  // The install id lives in this file, beside the token minted for it, since
+  // 1.0.6: one atomic write then carries the complete credential. The older
+  // relay-install.json copy is still read by cloudflare/bridge.mjs as a fallback.
+  const installId = typeof parsed.installId === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(parsed.installId)
+    ? parsed.installId
+    : undefined
+  return {
+    worker,
+    bridgeToken,
+    ...(localUrl === undefined ? {} : { localUrl }),
+    ...(installId === undefined ? {} : { installId }),
+  }
 }
 
 /**
@@ -215,6 +226,10 @@ export function startBridge({
       })
     } catch (error) {
       log(`cannot start the bridge (${error instanceof Error ? error.message : String(error)}); retrying`)
+      // A synchronous spawn throw is a failed start just like the async
+      // 'error' event: otherwise /health said `starting` forever while the
+      // supervisor sat in its retry backoff.
+      phase = 'failed'
       schedule(backoff[Math.min(attempts, backoff.length - 1)])
       attempts += 1
       return

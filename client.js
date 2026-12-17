@@ -487,6 +487,26 @@ window.__ModuleLoader__.load({
       throw new RelayApiError(body?.error?.code ?? 'failed', body?.error?.message ?? `the settings API answered ${response.status}`)
     }
 
+    /**
+     * Session ids of the profiles the Host currently has, once its state has
+     * been read. `null` means "not read yet", so the prefix rule applies until
+     * then. A removed profile's chat is a chat with an inert composer only
+     * while the profile exists: after Remove (which archives the chat) and an
+     * unarchive it is an ordinary Harness chat, and its own prompt must work.
+     */
+    let knownProfileSessions = null
+    const profileWatchers = new Set()
+    function rememberProfileSessions(value) {
+      const next = new Set()
+      for (const profile of Array.isArray(value?.profiles) ? value.profiles : []) {
+        if (typeof profile?.sessionId === 'string' && profile.sessionId !== '') next.add(profile.sessionId)
+      }
+      knownProfileSessions = next
+      for (const watch of [...profileWatchers]) {
+        try { watch() } catch { /* one watcher's failure must not stop the others */ }
+      }
+    }
+
     // ── Job 1: the composer of a Relay chat ────────────────────────────────
 
     function installComposerBlock(ctx, t, locale) {
@@ -506,7 +526,6 @@ window.__ModuleLoader__.load({
       const release = (id) => {
         blocked.delete(id)
         try { blocks.set(id, undefined) } catch { /* already released */ }
-        try { blocks.forget?.(id) } catch { /* already released */ }
       }
 
       const sync = () => {
@@ -516,6 +535,8 @@ window.__ModuleLoader__.load({
         const present = new Set()
         for (const id of ids) {
           if (typeof id !== 'string' || !id.startsWith(SESSION_PREFIX)) continue
+          // A chat whose profile no longer exists is not a Relay chat any more.
+          if (knownProfileSessions !== null && !knownProfileSessions.has(id)) continue
           present.add(id)
           if (blocked.get(id) === reason) continue
           try {
@@ -534,16 +555,27 @@ window.__ModuleLoader__.load({
       }
 
       ctx.effect(() => {
+        profileWatchers.add(sync)
         const stop = sessions?.list?.subscribe?.(sync)
         // The placeholder is text, so it has to follow the active language.
         const stopLocale = locale?.subscribe?.(sync)
+        // Learn which relay-* sessions really are profiles. Until this answers
+        // the prefix rule holds; afterwards a removed profile's chat is free.
+        void callApi('state').then((value) => {
+          if (profileWatchers.has(sync)) rememberProfileSessions(value)
+        }).catch(() => {})
         sync()
         return () => {
+          profileWatchers.delete(sync)
           stop?.()
           stopLocale?.()
           // The composer-block registry belongs to the conversation package and
           // outlives this plugin's fiber. Releasing only the subscriptions used
           // to leave every Relay chat's composer inert after the plugin unloaded.
+          // Set the block to undefined; do not forget() the store here. A mounted
+          // conversation holds the store it was injected with, so forgetting it
+          // would detach that consumer and a re-applied plugin would write into
+          // a new store the composer never reads.
           for (const id of [...blocked.keys()]) release(id)
         }
       }, 'relay-mcp: composer block')
@@ -598,7 +630,19 @@ window.__ModuleLoader__.load({
       ]
 
       if (isEditing) {
-        rows.push(h('div', { className: 'relay-row', key: 'edit' },
+        rows.push(h('div', {
+          className: 'relay-row',
+          key: 'edit',
+          // The Settings dialog closes on an unprevented Escape. The edit row
+          // owns Escape wherever focus is inside it — the name input, the
+          // access select, Save or Cancel — so Escape cancels only the edit.
+          onKeyDown: (event) => {
+            if (event.key !== 'Escape') return
+            event.preventDefault()
+            event.stopPropagation()
+            page.setEditing(null)
+          },
+        },
           h('div', { className: 'relay-control' },
             h('input', {
               className: 'relay-input',
@@ -611,13 +655,6 @@ window.__ModuleLoader__.load({
                 if (event.key === 'Enter') {
                   if (editing.name.trim() !== '') page.saveEdit(profile)
                 }
-                if (event.key === 'Escape') {
-                  // The Settings dialog closes on an unprevented Escape; this
-                  // edit's Escape must cancel only the edit.
-                  event.preventDefault()
-                  event.stopPropagation()
-                  page.setEditing(null)
-                }
               },
             }),
             h('select', {
@@ -627,9 +664,15 @@ window.__ModuleLoader__.load({
               'aria-label': t('access'),
               onChange: (event) => page.setEditing({ id: profile.id, name: editing.name, access: event.target.value }),
             },
-              page.presets.map((preset) => h('option', { key: preset.value, value: preset.value }, preset.label)),
-              h('option', { key: '__default', value: '' }, t('accessDefault')),
-            ),
+                  page.presets.map((preset) => h('option', { key: preset.value, value: preset.value }, preset.label)),
+                  // A hand-edited or retired preset is not in the catalog; keep
+                  // it visible as the current choice instead of letting the
+                  // select show something the profile does not actually use.
+                  ...(editing.access !== '' && !page.presets.some((preset) => preset.value === editing.access)
+                    ? [h('option', { key: '__current', value: editing.access }, editing.access)]
+                    : []),
+                  h('option', { key: '__default', value: '' }, t('accessDefault')),
+                ),
           ),
           h('div', { className: 'relay-actions' },
             h('button', {
@@ -738,6 +781,7 @@ window.__ModuleLoader__.load({
           const value = await callApi('state')
           if (!alive.current || generationAtStart !== generation.current) return
           setState(value)
+          rememberProfileSessions(value)
           setError(null)
           // Offer the first workspace and the first access level until the user
           // says otherwise; an empty list stays empty rather than inventing a path.
@@ -769,6 +813,7 @@ window.__ModuleLoader__.load({
             const value = await callApi('state')
             if (!alive.current || generationAtStart !== generation.current) return
             setState(value)
+            rememberProfileSessions(value)
             setError(null)
             return
           } catch {
@@ -785,7 +830,10 @@ window.__ModuleLoader__.load({
         try {
           const value = await callApi(method, payload)
           if (!alive.current) return false
-          if (value && Array.isArray(value.profiles)) setState(value)
+          if (value && Array.isArray(value.profiles)) {
+            setState(value)
+            rememberProfileSessions(value)
+          }
           setNotice(done)
           void refreshSoon()
           return true
@@ -803,6 +851,7 @@ window.__ModuleLoader__.load({
             const value = await callApi('state')
             if (!alive.current) return false
             setState(value)
+            rememberProfileSessions(value)
             setNotice(done)
             confirmed = true
           } catch {
@@ -892,10 +941,16 @@ window.__ModuleLoader__.load({
         },
         saveEdit: async (profile) => {
           if (!state.writable || editing?.name.trim() === '') return
-          const payload = { id: profile.id, name: editing?.name ?? profile.name }
+          const payload = { id: profile.id, name: editing.name }
+          // Send access only when the edit changed it. A profile whose stored
+          // access is a retired or hand-edited preset must still be renameable:
+          // the server refuses a preset it does not offer, so re-sending the
+          // old value as if it were a new choice made a name-only edit fail.
+          const current = profile.access ?? ''
+          const choice = editing.access ?? current
           // An empty select means "keep this Harness's default", which is an
           // explicit clear, not an absent field.
-          payload.access = editing?.access === '' ? null : (editing?.access ?? undefined)
+          if (choice !== current) payload.access = choice === '' ? null : choice
           const ok = await mutate('update', payload, t('saved'))
           if (ok) setEditing(null)
         },

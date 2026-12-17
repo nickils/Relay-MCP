@@ -61,6 +61,7 @@ describe('enrollment', () => {
     assert.deepEqual(bridge, {
       worker: SHARED_RELAY,
       bridgeToken: GRANTED.bridgeToken,
+      installId: GRANTED.installId,
       localUrl: 'http://127.0.0.1:53090',
     })
     assert.equal(readInstallId(dir), GRANTED.installId)
@@ -87,6 +88,39 @@ describe('enrollment', () => {
     const result = await enroll({ endpointDir: dir, publicUrl: SHARED_RELAY, localUrl: 'http://127.0.0.1:53090', log: quiet, fetchImpl })
     assert.deepEqual(result, { installId: 'ExistingInstall12' })
     assert.equal(calls.length, 0, 'a second registration would rotate a working credential')
+  })
+
+  it('keeps the id stored beside the token even when relay-install.json is gone', async () => {
+    // bridge.json carries the complete credential since 1.0.6. Losing the older
+    // copy must not turn into a re-enrollment, and the copy is written back.
+    const dir = makeDir()
+    writeFileSync(join(dir, 'bridge.json'), JSON.stringify({
+      worker: SHARED_RELAY,
+      bridgeToken: 'already-here-0123456789abcdef',
+      installId: 'ExistingInstall12',
+      localUrl: 'http://127.0.0.1:53090',
+    }))
+    const { fetchImpl, calls } = relay()
+    const result = await enroll({ endpointDir: dir, publicUrl: SHARED_RELAY, localUrl: 'http://127.0.0.1:53090', log: quiet, fetchImpl })
+    assert.deepEqual(result, { installId: 'ExistingInstall12' })
+    assert.equal(calls.length, 0)
+    assert.equal(readInstallId(dir), 'ExistingInstall12')
+  })
+
+  it('prefers the id committed beside the token over a stale copy', async () => {
+    const dir = makeDir()
+    writeFileSync(join(dir, 'bridge.json'), JSON.stringify({
+      worker: SHARED_RELAY,
+      bridgeToken: 'already-here-0123456789abcdef',
+      installId: 'CommittedId12',
+      localUrl: 'http://127.0.0.1:53090',
+    }))
+    writeFileSync(join(dir, 'relay-install.json'), JSON.stringify({ installId: 'StaleCopy12345' }))
+    const { fetchImpl, calls } = relay()
+    const result = await enroll({ endpointDir: dir, publicUrl: SHARED_RELAY, localUrl: 'http://127.0.0.1:53090', log: quiet, fetchImpl })
+    assert.deepEqual(result, { installId: 'CommittedId12' })
+    assert.equal(calls.length, 0)
+    assert.equal(readInstallId(dir), 'CommittedId12')
   })
 
   it('updates the bridge local address without rotating the credential', async () => {
@@ -120,6 +154,7 @@ describe('enrollment', () => {
     assert.equal(readInstallId(dir), GRANTED.installId)
     const bridge = JSON.parse(readFileSync(join(dir, 'bridge.json'), 'utf8'))
     assert.equal(bridge.bridgeToken, GRANTED.bridgeToken)
+    assert.equal(bridge.installId, GRANTED.installId, 'the id is committed beside the token it was minted with')
   })
 
   it('re-enrolls when the relay moves, because the old credential means nothing there', async () => {

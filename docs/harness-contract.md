@@ -1,6 +1,6 @@
 # Harness contract
 
-What this plugin uses from DeepSeek Harness, and why. Verified against **DSH `0.3.0-rc.2`**; the
+What this plugin uses from DeepSeek Harness, and why. Verified against **DSH `0.3.0-rc.3`**; the
 `engines.dsh` range in `package.json` is what the plugin loader checks before it will run.
 
 Everything below is a public Host API except the one guarded loop field marked as such. No Harness package
@@ -34,6 +34,12 @@ advertised first by an `assistant/message` carrying that exact call block (same 
 `arguments`), so the plugin writes that message before dispatch and repairs an unfinished call if the
 pipeline throws.
 
+The listing filter alone is not enough under a PTC root: there `ctx.tools.getAll(agent)` is just
+`run_code`, and a program's bindings are every registration its scope sees. A `tools/pre-execute`
+listener therefore denies any call from the profile's Agent whose name fails the same offers() test —
+inside a program as well as at the top level. The listener sees `exec.name` and `exec.agent` and returns
+`{ kind: 'deny', reason }`; it does not rewrite arguments and does not replace approvals.
+
 ## Session events the plugin writes
 
 `turn/start`, `user/message` (a notice attributed to `source.kind = 'relay'`), `step/start`,
@@ -62,6 +68,8 @@ naming, the grouping, or the settings page.
 | Event | Kind | Use |
 |---|---|---|
 | `workspace/session-archived` | parallel | archiving a profile's chat from the sidebar removes the profile |
+| `agent/status` | emit | when the loop starts a local turn (`running`), close a quiet relay burst during the same synchronous transition — before the loop appends its own next `turn/start` |
+| `tools/pre-execute` | waterfall | deny an excluded tool or an MCP tool (with `mcpTools: false`) reached inside a PTC program, where the top-level listing is only `run_code` |
 
 ## Browser half
 
@@ -80,6 +88,13 @@ the General settings page's frame: 28px between groups, 18px title, 13px group h
 
 - **Approvals need an open chat.** `ui-approval` answers `approval/request` from a browser that holds
   that session's scope; with no window on the chat the request resolves `unavailable` at once.
+- **Approvals need an open turn.** `approval.request()` refuses outside one, so a profile with
+  `turnMode: false` (which writes no turns) fails approval-gated calls. The Host imposes this; the
+  default `turnMode: true` opens the turn the approval card lives in.
+- **A crash during the quiet window can wake auto-resume.** If `dsh-session-auto-resume` is composed
+  and the Host is killed while a relay burst still holds its turn open, that turn is repaired as
+  interrupted and auto-resume sends its local continuation prompt into the Relay chat. The clean unload
+  path closes bursts before the process exits.
 - **`approval/policy: never` short-circuits before any answerer** — `/permission <preset>` in the
   Harness UI sets the preset and that policy together.
 - **A sandbox refusal can be silent.** A process launch can start, exit with the application's own

@@ -62,8 +62,23 @@ function readJson(path, what) {
 }
 
 const config = readJson(configPath, 'bridge config')
-const worker = String(config.worker ?? '').replace(/\/+$/, '')
-if (!/^https:\/\//.test(worker)) throw new Error('bridge.json "worker" must be https://<worker-host>')
+// The same set relay-config.mjs accepts: https anywhere, plain http only on a
+// loopback development relay. This used to be an https-only regex while the
+// supervisor accepted loopback http, so a config the plugin enrolled with made
+// the child throw on every start and the supervisor restart it forever.
+let workerUrl
+try {
+  workerUrl = new URL(String(config.worker ?? '').trim())
+} catch {
+  throw new Error('bridge.json "worker" must be https://<worker-host> (plain http only on a loopback relay)')
+}
+const loopbackWorker = ['127.0.0.1', 'localhost', '[::1]'].includes(workerUrl.hostname)
+if (workerUrl.username !== '' || workerUrl.password !== '' || workerUrl.pathname !== '/'
+  || workerUrl.search !== '' || workerUrl.hash !== ''
+  || (workerUrl.protocol !== 'https:' && !(workerUrl.protocol === 'http:' && loopbackWorker))) {
+  throw new Error('bridge.json "worker" must be https://<worker-host> (plain http only on a loopback relay)')
+}
+const worker = workerUrl.origin
 if (typeof config.bridgeToken !== 'string' || config.bridgeToken === '') throw new Error('bridge.json "bridgeToken" is required')
 
 /**
@@ -98,10 +113,18 @@ const localUrl = config.localUrl ?? 'http://127.0.0.1:53090'
   }
 }
 
-const socketUrl = `${worker.replace(/^https:/, 'wss:')}/${installId}/bridge?token=${encodeURIComponent(config.bridgeToken)}`
+const socketScheme = workerUrl.protocol === 'https:' ? 'wss:' : 'ws:'
+const socketUrl = `${socketScheme}//${workerUrl.host}/${installId}/bridge?token=${encodeURIComponent(config.bridgeToken)}`
 
 /** Largest local response body sent as one WebSocket frame. */
 const MAX_RESPONSE_BYTES = 16 * 1024 * 1024
+/**
+ * Largest encoded frame the platform will carry (it closes the socket above
+ * 32 MiB). A body that fits MAX_RESPONSE_BYTES can still grow past that when
+ * JSON-encoded into the frame — every quote or backslash doubles, a control
+ * character becomes six characters — so the check belongs on the frame.
+ */
+const MAX_FRAME_BYTES = 31 * 1024 * 1024
 
 /**
  * Read a local response with a ceiling.
@@ -138,6 +161,12 @@ async function readResponseText(response, maxBytes) {
 let attempts = 0
 let socket
 let keepAlive
+let lastSeen = 0
+/** Every connect() is one generation; handlers of a superseded socket do nothing. */
+let generation = 0
+const PING_INTERVAL_MS = 30_000
+/** No frame at all (pong included) for this long means the connection is dead. */
+const DEAD_AFTER_MS = 75_000
 
 function scheduleReconnect(reason) {
   attempts += 1
@@ -186,41 +215,81 @@ function connect() {
   if (typeof WebSocket !== 'function') {
     throw new Error('the relay bridge needs a Node.js runtime with global WebSocket (Node.js 22.4 or newer)')
   }
+  const mine = ++generation
   const ws = new WebSocket(socketUrl)
   socket = ws
+  lastSeen = Date.now()
   ws.addEventListener('open', () => {
+    if (mine !== generation) return
     attempts = 0
+    lastSeen = Date.now()
     log(`connected to ${worker}/${installId}/bridge — serving ${localUrl}`)
     clearInterval(keepAlive)
     keepAlive = setInterval(() => {
+      if (mine !== generation) return
+      // A short-horizon TCP path can die without a FIN or RST (Wi-Fi switch,
+      // NAT timeout, sleeping router). send() keeps succeeding into the dead
+      // socket and no close event arrives, so the bridge used to sit there for
+      // the whole 15-minute request timeout. The Worker answers every ping with
+      // a pong; silence across two intervals is the proof the link is gone.
+      if (Date.now() - lastSeen > DEAD_AFTER_MS) {
+        log('the relay connection stopped answering; reconnecting')
+        clearInterval(keepAlive)
+        // Retire this socket: its close will no longer schedule a second
+        // reconnect, and scheduleReconnect starts a fresh generation.
+        generation += 1
+        try { ws.close(4000, 'heartbeat timed out') } catch { /* already gone */ }
+        scheduleReconnect('heartbeat timeout')
+        return
+      }
       try {
         ws.send(JSON.stringify({ kind: 'ping' }))
       } catch {
         // The close handler owns reconnection.
       }
-    }, 30_000)
+    }, PING_INTERVAL_MS)
     keepAlive.unref?.()
   })
   ws.addEventListener('message', (event) => {
+    if (mine !== generation) return
+    lastSeen = Date.now()
     let frame
     try {
       frame = JSON.parse(typeof event.data === 'string' ? event.data : String(event.data))
     } catch {
       return
     }
+    // The pong that refreshed `lastSeen` is not a request.
     if (frame?.kind !== 'request') return
     void handle(frame).then((answer) => {
       try {
         // Answer on the socket that received the request. A reconnect may have
         // replaced the module-level `socket` while the local call was running,
         // and an old answer must not be sent on the new connection.
-        if (ws.readyState === 1) ws.send(JSON.stringify(answer))
+        if (ws.readyState !== 1) return
+        let text = JSON.stringify(answer)
+        if (Buffer.byteLength(text, 'utf8') > MAX_FRAME_BYTES) {
+          // Refuse this one answer rather than let the platform close the whole
+          // socket (and fail every other pending call) with 1009.
+          const notice = 'the response is too large to relay in one frame'
+          log(`cannot answer ${frame.id}: ${notice}`)
+          text = JSON.stringify({
+            kind: 'response',
+            id: frame.id,
+            status: 502,
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ error: notice }),
+          })
+        }
+        ws.send(text)
       } catch (error) {
         log(`cannot answer ${frame.id}: ${error instanceof Error ? error.message : String(error)}`)
       }
     })
   })
   ws.addEventListener('close', (event) => {
+    if (mine !== generation) return
+    // Only this generation's timer: a newer socket may already own `keepAlive`.
     clearInterval(keepAlive)
     scheduleReconnect(`code ${event.code}`)
   })

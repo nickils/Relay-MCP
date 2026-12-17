@@ -138,7 +138,7 @@ const delay = (ms) => new Promise((resolve) => { setTimeout(resolve, ms) })
  * Whether a resume failure means "another Agent still owns this Session", which
  * clears once that instance finishes going away, rather than "no such Session".
  */
-const isContention = (message) => /already exists|already live|in use|locked|busy/i.test(message)
+const isContention = (message) => /already exists|already live|already owned|active write handle|SessionAlreadyOwnedError|in use|locked|busy/i.test(message)
 
 /**
  * Tools a remote agent must not reach: the ones that expect a human in this
@@ -175,6 +175,11 @@ export const DEFAULT_EXCLUDE = [
   'team_task_update',
   'team_task_list',
   'team_task_get',
+  // Optional compositions: these start local work of their own. A message to
+  // another Session can restore that Session and wake a local model turn;
+  // ralph runs a loop spawning fresh child agents.
+  'session_send_message',
+  'ralph',
 ]
 
 /**
@@ -765,9 +770,14 @@ export function createProfileHarness(ctx, options) {
     return timer
   }
 
-  /** Close the open step and turn, on quiet or on plugin disposal. */
-  function finishBurst() {
-    if (burst === undefined || activeCalls > 0) return
+  /**
+   * Close the open step and turn, on quiet or on plugin disposal. `force` is
+   * for the loop starting a local turn: the burst must close even though the
+   * call that opened it is still counted as active (its maintenance window
+   * has not returned yet).
+   */
+  function finishBurst(force = false) {
+    if (burst === undefined || (activeCalls > 0 && !force)) return
     const { agent, turn, step, timer } = burst
     burst = undefined
     clearTimeout(timer)
@@ -799,6 +809,35 @@ export function createProfileHarness(ctx, options) {
    * adds its own producer label.
    */
   const noticeFor = (turn) => `Turn ${turn}`
+
+  // The loop keeps its own idea of whether a turn is open. A relay burst holds
+  // one across the quiet gap; a local prompt that wakes the loop opens
+  // `lastTurn + 1` without looking at the log, so the two would interleave and
+  // make the Session unreadable. Close the relay burst the moment the loop says
+  // it is running — during that synchronous status transition, before the loop
+  // appends its own `turn/start`.
+  //
+  // The pre-execute guard is the second half: the exclusion floor and the MCP
+  // switch must also hold for a call made inside a PTC program. Under a PTC
+  // root the listing is just `run_code`, and the program's bindings never pass
+  // through offers() on their way in; the waterfall sees every call, whatever
+  // the root.
+  if (typeof ctx.on === 'function') {
+    try {
+      ctx.on('agent/status', (event) => {
+        if (event?.status !== 'running' || event.agent !== live) return
+        finishBurst(true)
+      })
+      ctx.on('tools/pre-execute', (exec, next) => {
+        if (exec?.agent === live && typeof exec.name === 'string' && !offers(exec.name)) {
+          return { kind: 'deny', reason: `tool ${JSON.stringify(exec.name)} is not offered to this Relay profile` }
+        }
+        return next()
+      })
+    } catch (error) {
+      log(`cannot install the Host policy listeners (${messageOf(error)})`)
+    }
+  }
 
   return {
     profileId,

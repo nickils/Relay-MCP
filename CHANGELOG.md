@@ -1,5 +1,73 @@
 # Changelog
 
+## 1.0.6
+
+- **DSH 0.3.0-rc.3 support.** `engines.dsh` is `^0.3.0-rc.3`, the compatibility table names rc.3, and
+  every surface this plugin calls was rechecked against the rc.3 sources. The rc.2→rc.3 delta was
+  mostly Computer Use and blocking-question timeouts, a `required` option for the working-directory
+  context and an `allow` list for the native tool registry — none changes a signature this plugin
+  uses. rc.3 turns **Computer Use on by default** (macOS and Windows), so a Relay profile now also
+  lists `cua_run_code` (or `cua` under the PTC preset) unless its `exclude` names both: CUA acts on
+  desktop applications outside the file sandbox and asks for the human's consent per application.
+- **Archiving a Relay chat from the sidebar no longer wipes the rest of the row config.** The 1.0.5
+  fix covered the Settings write path only; the `workspace/session-archived` handler still returned
+  just `{ profiles }` to `configEditor.edit`, erasing `port`, `host`, `publicUrl`, `bridge` and
+  `mcpTools`. It now spreads the current config (`withoutProfile`) like the settings route does.
+- **The MCP-tools switch answers with the value it wrote.** Saving restarts the row; the old mounted
+  instance read its stale snapshot back and reported the previous value (so the switch snapped back
+  until the page re-read state). The response now carries the written value.
+- **A local prompt during a quiet relay burst no longer corrupts the Session log.** The loop opens
+  its next turn from `lastTurn + 1` without looking at the log, so a prompt typed while the relay
+  turn waited out `turnIdleMs` wrote a second `turn/start` under the open one and the v4 validator
+  rejected the chat. The relay burst now closes when the loop reports `agent/status: running` — in
+  that same synchronous transition, before the loop appends its `turn/start`.
+- **`exclude` and `mcpTools: false` now hold inside PTC programs.** Under the shipped PTC presets the
+  only listed tool is `run_code`; its program bindings reached every tool the scope registers,
+  bypassing the denylist entirely. A `tools/pre-execute` listener now denies any call from the
+  profile's Agent whose name fails the same offer test, at any depth. `session_send_message` and
+  `ralph` joined `DEFAULT_EXCLUDE` (they start local work in optional compositions), and
+  `turnIdleMs` is capped at the platform timer limit (2,147,483,647 ms instead of firing after 1 ms).
+- **A genuinely contended Session resumes instead of reporting a dead profile.** rc.3 says
+  `already owned by an active write handle`; the retry regex did not match it, so the five-attempt
+  retry never ran. Matching `already owned` / `active write handle` / `SessionAlreadyOwnedError`
+  lets the reload race resolve to the returned Agent. A profile whose `cwd` cannot be created now
+  fails by itself instead of aborting startup for every profile on the listener.
+- **Enrollment really re-enrols when the installation id is missing, and commits the credential in
+  one file.** `apply()` used to mint a fresh local `relay-install.json` before calling `enroll()`, so
+  the "missing id → register again" path could never see an absent id and the bridge dialled an
+  unregistered path. `enroll()` now owns the id file, and `bridge.json` carries `installId` beside
+  the token from one atomic rename (the old copy is still read and rewritten as a compatibility
+  file). A crash between two writes can no longer leave a mismatched pair; a `bridge.json` with an
+  id wins over a stale copy; `readBridgeConfig` reads the new field.
+- **MCP cancellation and JSON-RPC framing.** `notifications/cancelled` now aborts the matching
+  in-flight call and suppresses its answer (it was accepted and discarded); notifications never get
+  a JSON-RPC response (unknown ones got `id: null` errors, and request-shaped notifications ran);
+  every request in a batch is answered or refused on its own; a non-UTF-8 body is refused with 400
+  instead of being silently rewritten into different tool arguments; an oversized body gets its
+  413 after a bounded drain (returning mid-iteration used to reset the socket). `publicUrl` must be
+  an origin — a path, query or fragment produced enrollment URLs that 404 — and is canonicalised.
+  An authenticated bearer asking for another profile's path and for a nonexistent one now get the
+  same 404.
+- **Worker and bridge reliability.** After a hibernation wake the Worker attaches only OPEN sockets
+  and sends each request to one of them; the old CLOSING socket is no longer broadcast to (its
+  `send()` throw killed the first call after idle) and only the socket the call came from may answer
+  it. The bridge now measures the JSON-encoded frame against the 32 MiB platform limit (a 16 MiB
+  body of backslashes used to expand past it and close every pending call) and answers a too-large
+  result with a 502 instead. A heartbeat watchdog recycles a half-open connection when no pong has
+  arrived for 75 s; the Worker's fallback answers those pings without the auto-response API. A
+  loopback `http://` relay URL that config and the supervisor accept no longer makes the bridge
+  child crash-loop, and a synchronous spawn failure reports `phase: failed`, not `starting`.
+  Registry backfill runs once per installation instead of on every reconnect (it consumed the
+  shared registration budget), and an unreachable registry no longer turns into 401 for
+  installations whose hash is local.
+- **Settings page fixes.** The composer block now applies only to sessions of profiles that still
+  exist — a removed profile's chat, once unarchived, is an ordinary chat again. Releasing the block
+  sets it to `undefined` instead of `forget()`-ing the store a mounted conversation still holds (a
+  plugin reload left the composer editable until remount). Escape cancels a rename edit from the
+  access select and the Save/Cancel buttons too, not just the name input. A profile whose stored
+  `access` is a retired or hand-edited preset can be renamed again (the editor only sends access
+  when it changed), and the current unknown value stays visible in the select.
+
 ## 1.0.5
 
 - **DSH 0.3.0-rc.2 support.** `engines.dsh` is now `^0.3.0-rc.2`, the declared compatibility table

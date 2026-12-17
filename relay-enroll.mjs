@@ -137,19 +137,31 @@ export async function enroll({ endpointDir, publicUrl, localUrl, log, fetchImpl 
   // Already enrolled with this relay. The credential belongs to that relay, so
   // there is nothing to ask for — and asking would rotate a working token.
   if (existing !== null && existing.worker === worker) {
-    const installId = readInstallId(endpointDir)
+    // bridge.json is the commit point for the pair (token + the id it was
+    // minted for). Older files carry only the token there and the id in
+    // relay-install.json; adopt that id and copy it into bridge.json once.
+    const installId = existing.installId ?? readInstallId(endpointDir)
     if (installId !== '') {
       const desired = localUrl === '' ? undefined : localUrl
-      if (existing.localUrl !== desired) {
-        // The listener moved (port or host changed) while the relay did not.
+      if (existing.localUrl !== desired || existing.installId !== installId) {
+        // The listener moved (port or host changed) while the relay did not,
+        // or this is the one-time upgrade that copies the id beside the token.
         // The bridge reads localUrl from this same file; leaving the old one
         // made every public call answer 502 until the whole credential rotated.
         writePrivateJson(bridgeFile, {
           worker: existing.worker,
           bridgeToken: existing.bridgeToken,
+          installId,
           ...(desired === undefined ? {} : { localUrl: desired }),
         })
-        log(`updated the bridge local address for ${worker}`)
+        if (existing.localUrl !== desired) log(`updated the bridge local address for ${worker}`)
+      }
+      // Keep the legacy copy in step for the bridge's old reader and for a
+      // human looking beside bridge.json. It is no longer needed to agree.
+      if (readInstallId(endpointDir) !== installId) {
+        try { writePrivateJson(installFile, { installId, note }) } catch (error) {
+          log(`cannot write the legacy install id file (${messageOf(error)}); bridge.json carries it`)
+        }
       }
       return { installId }
     }
@@ -223,8 +235,16 @@ export async function enroll({ endpointDir, publicUrl, localUrl, log, fetchImpl 
     return fail(`the relay at ${worker} answered enrollment without a usable credential; staying on loopback`)
   }
 
-  writePrivateJson(installFile, { installId, note })
-  writePrivateJson(bridgeFile, { worker, bridgeToken, ...(localUrl === '' ? {} : { localUrl }) })
+  // bridge.json carries the id together with the token minted for it, in one
+  // atomic rename: a crash between two files used to leave a pair that looked
+  // enrolled while the bridge dialled an id the Worker had never registered.
+  // relay-install.json is only the compatibility copy now.
+  writePrivateJson(bridgeFile, { worker, bridgeToken, installId, ...(localUrl === '' ? {} : { localUrl }) })
+  try {
+    writePrivateJson(installFile, { installId, note })
+  } catch (error) {
+    log(`cannot write the legacy install id file (${messageOf(error)}); bridge.json carries it`)
+  }
   log(`enrolled with ${worker} as ${installId}`)
   return { installId }
 }

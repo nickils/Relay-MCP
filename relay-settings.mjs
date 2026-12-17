@@ -108,8 +108,10 @@ export function installSettings(hooks) {
    * after a save the running config is already being replaced, so answering
    * from the list just written is the only truthful thing to say.
    */
-  const view = async (candidate = hooks.config().profiles) => {
-    const config = hooks.config()
+  const view = async (candidate = hooks.config().profiles, written = {}) => {
+    // `written` carries a field the save just stored: the mounted row still
+    // reads its own old snapshot until the replacement instance starts.
+    const config = { ...hooks.config(), ...written }
     const profiles = await Promise.all(candidate.map(async (profile) => {
       const live = await hooks.describe(profile.id)
       return {
@@ -311,8 +313,8 @@ export function installSettings(hooks) {
       rule(() => validateConfig(next))
       await hooks.save({ mcpTools: payload.mcpTools })
       // Saving restarts this row, so answer from what was written rather than
-      // from a config that is already being replaced.
-      return await view()
+      // from the snapshot of the instance that is already being replaced.
+      return await view(hooks.config().profiles, { mcpTools: payload.mcpTools })
     },
 
     async reveal(payload) {
