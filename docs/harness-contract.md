@@ -1,6 +1,6 @@
 # Harness contract
 
-What this plugin uses from DeepSeek Harness, and why. Verified against **DSH `0.3.0-rc.3`**; the
+What this plugin uses from DeepSeek Harness, and why. Verified against **DSH `0.3.0-rc.4`**; the
 `engines.dsh` range in `package.json` is what the plugin loader checks before it will run.
 
 Everything below is a public Host API except the one guarded loop field marked as such. No Harness package
@@ -36,9 +36,11 @@ pipeline throws.
 
 The listing filter alone is not enough under a PTC root: there `ctx.tools.getAll(agent)` is just
 `run_code`, and a program's bindings are every registration its scope sees. A `tools/pre-execute`
-listener therefore denies any call from the profile's Agent whose name fails the same offers() test —
-inside a program as well as at the top level. The listener sees `exec.name` and `exec.agent` and returns
-`{ kind: 'deny', reason }`; it does not rewrite arguments and does not replace approvals.
+listener therefore denies any call in a relay-started call tree whose name fails the same offers()
+test — a PTC program's nested calls share the root call id of the relayed `ctx.tools.execute`. Calls
+from a local turn in the same chat have a different root and keep the profile's full tool set. The
+listener sees `exec.name` and `exec.rootCallId` and returns `{ kind: 'deny', reason }`; it does not
+rewrite arguments and does not replace approvals.
 
 ## Session events the plugin writes
 
@@ -69,7 +71,7 @@ naming, the grouping, or the settings page.
 |---|---|---|
 | `workspace/session-archived` | parallel | archiving a profile's chat from the sidebar removes the profile |
 | `agent/status` | emit | when the loop starts a local turn (`running`), close a quiet relay burst during the same synchronous transition — before the loop appends its own next `turn/start` |
-| `tools/pre-execute` | waterfall | deny an excluded tool or an MCP tool (with `mcpTools: false`) reached inside a PTC program, where the top-level listing is only `run_code` |
+| `tools/pre-execute` | waterfall | deny an excluded tool or an MCP tool (with `mcpTools: false`) reached inside a relay-started call tree — under a PTC program the top-level listing is only `run_code` |
 
 ## Browser half
 
@@ -88,9 +90,9 @@ the General settings page's frame: 28px between groups, 18px title, 13px group h
 
 - **Approvals need an open chat.** `ui-approval` answers `approval/request` from a browser that holds
   that session's scope; with no window on the chat the request resolves `unavailable` at once.
-- **Approvals need an open turn.** `approval.request()` refuses outside one, so a profile with
-  `turnMode: false` (which writes no turns) fails approval-gated calls. The Host imposes this; the
-  default `turnMode: true` opens the turn the approval card lives in.
+- **Approvals need an open turn.** `approval.request()` refuses outside one, so `turnMode: false`
+  still opens a turn around each burst — with no notice, announcement or call rows — for the
+  approval card to live in.
 - **A crash during the quiet window can wake auto-resume.** If `dsh-session-auto-resume` is composed
   and the Host is killed while a relay burst still holds its turn open, that turn is repaired as
   interrupted and auto-resume sends its local continuation prompt into the Relay chat. The clean unload

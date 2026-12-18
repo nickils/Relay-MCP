@@ -822,7 +822,7 @@ window.__ModuleLoader__.load({
         }
       }, [wait])
 
-      const mutate = React.useCallback(async (method, payload, done) => {
+      const mutate = React.useCallback(async (method, payload, done, verify) => {
         generation.current += 1
         setBusy(true)
         setError(null)
@@ -852,6 +852,13 @@ window.__ModuleLoader__.load({
             if (!alive.current) return false
             setState(value)
             rememberProfileSessions(value)
+            // A reset before the POST reached the Host looks the same as a lost
+            // answer. Claim success only when the state shows the change landed.
+            if (typeof verify === 'function' && !verify(value)) {
+              setError(messageOf(failure))
+              void refreshSoon()
+              return false
+            }
             setNotice(done)
             confirmed = true
           } catch {
@@ -878,7 +885,13 @@ window.__ModuleLoader__.load({
 
       const create = async (event) => {
         if (event !== undefined && typeof event.preventDefault === 'function') event.preventDefault()
-        const ok = await mutate('create', { name: draft.name, cwd: draft.cwd, access: draft.access }, t('created'))
+        const before = new Set(state.profiles.map((profile) => profile.id))
+        const ok = await mutate(
+          'create',
+          { name: draft.name, cwd: draft.cwd, access: draft.access },
+          t('created'),
+          (value) => value.profiles.some((profile) => !before.has(profile.id) && profile.name === draft.name.trim()),
+        )
         if (ok) setDraft({ name: '', cwd: state.workspaces[0]?.path ?? '', access: '' })
       }
 
@@ -887,7 +900,8 @@ window.__ModuleLoader__.load({
        * feedback, and it only moves once the new value came back from the Host.
        */
       const toggleTools = async () => {
-        await mutate('tools', { mcpTools: !state.mcpTools }, null)
+        const wanted = !state.mcpTools
+        await mutate('tools', { mcpTools: wanted }, null, (value) => value.mcpTools === wanted)
       }
 
       const page = {
@@ -951,12 +965,18 @@ window.__ModuleLoader__.load({
           // An empty select means "keep this Harness's default", which is an
           // explicit clear, not an absent field.
           if (choice !== current) payload.access = choice === '' ? null : choice
-          const ok = await mutate('update', payload, t('saved'))
+          const ok = await mutate('update', payload, t('saved'), (value) => value.profiles.some((candidate) => (
+            candidate.id === payload.id
+            && candidate.name === payload.name.trim()
+            && (payload.access === undefined
+              || (payload.access === null ? candidate.access === null : candidate.access === payload.access))
+          )))
           if (ok) setEditing(null)
         },
         remove: async (profile) => {
           if (!state.writable) return
-          const ok = await mutate('remove', { id: profile.id }, t('removed'))
+          const ok = await mutate('remove', { id: profile.id }, t('removed'),
+            (value) => !value.profiles.some((candidate) => candidate.id === profile.id))
           if (ok) {
             setConfirming(null)
             setRevealed(null)

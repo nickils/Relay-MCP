@@ -43,6 +43,17 @@ const BRIDGE_TOKEN = /^[A-Za-z0-9_\-+/=.]{16,512}$/
 const messageOf = (error) => (error instanceof Error ? error.message : String(error))
 
 /**
+ * Relays compare by origin: `https://Relay.Example.com` and
+ * `https://relay.example.com:443` are the same relay. `publicUrl` is
+ * canonicalised since 1.0.6, so a stored pre-canonical spelling must not look
+ * like a moved relay (that would rotate the installation id and break the
+ * public URL clients already hold).
+ */
+function relayOrigin(value) {
+  try { return new URL(value).origin } catch { return String(value ?? '').replace(/\/+$/, '') }
+}
+
+/**
  * Read a `/register` answer, refusing one larger than an answer can be.
  *
  * The length is checked on the declared `Content-Length` when there is one and,
@@ -130,26 +141,27 @@ export function readInstallId(endpointDir) {
 export async function enroll({ endpointDir, publicUrl, localUrl, log, fetchImpl = globalThis.fetch, timeoutMs = ENROLL_TIMEOUT_MS }) {
   if (typeof publicUrl !== 'string' || publicUrl === '') return null
   const worker = publicUrl.replace(/\/+$/, '')
+  const workerOrigin = relayOrigin(worker)
   const bridgeFile = join(endpointDir, 'bridge.json')
   const installFile = join(endpointDir, 'relay-install.json')
 
   const existing = readBridgeConfig(bridgeFile)
   // Already enrolled with this relay. The credential belongs to that relay, so
   // there is nothing to ask for — and asking would rotate a working token.
-  if (existing !== null && existing.worker === worker) {
+  if (existing !== null && relayOrigin(existing.worker) === workerOrigin) {
     // bridge.json is the commit point for the pair (token + the id it was
     // minted for). Older files carry only the token there and the id in
     // relay-install.json; adopt that id and copy it into bridge.json once.
     const installId = existing.installId ?? readInstallId(endpointDir)
     if (installId !== '') {
       const desired = localUrl === '' ? undefined : localUrl
-      if (existing.localUrl !== desired || existing.installId !== installId) {
+      if (existing.localUrl !== desired || existing.installId !== installId || existing.worker !== worker) {
         // The listener moved (port or host changed) while the relay did not,
         // or this is the one-time upgrade that copies the id beside the token.
         // The bridge reads localUrl from this same file; leaving the old one
         // made every public call answer 502 until the whole credential rotated.
         writePrivateJson(bridgeFile, {
-          worker: existing.worker,
+          worker,
           bridgeToken: existing.bridgeToken,
           installId,
           ...(desired === undefined ? {} : { localUrl: desired }),
@@ -195,7 +207,7 @@ export async function enroll({ endpointDir, publicUrl, localUrl, log, fetchImpl 
         log(`cannot read ${bridgeFile} and cannot set it aside (${messageOf(error)}); overwriting it`)
       }
     }
-  } else if (existing.worker !== worker) {
+  } else if (existing !== null && relayOrigin(existing.worker) !== workerOrigin) {
     // The installation id and the token were minted by the old relay; neither
     // means anything at the new one. Carrying them over is what made a moved
     // publicUrl look configured while nothing was ever published there.

@@ -3,7 +3,7 @@
 [![CI](https://github.com/nickils/Relay-MCP/actions/workflows/test.yml/badge.svg)](https://github.com/nickils/Relay-MCP/actions/workflows/test.yml)
 [![npm](https://img.shields.io/npm/v/dsh-relay-mcp.svg)](https://www.npmjs.com/package/dsh-relay-mcp)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![DeepSeek Harness](https://img.shields.io/badge/DeepSeek%20Harness-0.3.0--rc.3-4d6bfe)](https://github.com/deepseek-ai/deepseek-harness)
+[![DeepSeek Harness](https://img.shields.io/badge/DeepSeek%20Harness-0.3.0--rc.4-4d6bfe)](https://github.com/deepseek-ai/deepseek-harness)
 [![Engine](https://img.shields.io/badge/node-%E2%89%A524.22.3-3c873a.svg)](package.json)
 [![Listed on dsh-plugin.org](https://dsh-plugin.org/badges/listed.svg)](https://dsh-plugin.org/plugins/nickils/relay-mcp)
 
@@ -27,11 +27,11 @@ turn, message or prompt is ever generated on this side.
 | **Sandboxed by default** | `workspace-write` unless you say otherwise, and the endpoint's `initialize` tells the remote agent exactly that — including that reads are never confined, and how to ask you for a one-shot escalation. |
 | **A public address, without a tunnel** | A shared relay is built in: on first start the plugin enrolls this machine and you hand out `<publicUrl>/<installId>/relay/` — one address for the whole installation, with the bearer choosing the profile. The plugin runs the outbound bridge itself, in the background with no console window and no scheduled task, and restarts it if it dies. The connection is outbound, so no port forwarding and no hostname that changes after a reboot. |
 | **Speaks your language** | The settings page, the inert composer's placeholder and the plugin's own entry follow the Harness language setting. Every language the Harness ships is translated — English, 简体中文, 日本語, Español, Français, Deutsch, Русский, Português — and anything else falls back to English. Nothing to configure. |
-| **Nothing to build** | Plain ES modules. No bundler, no dependencies, no build step — and 172 tests. |
+| **Nothing to build** | Plain ES modules. No bundler, no dependencies, no build step — and 173 tests. |
 
 ## Install
 
-Requires **DeepSeek Harness 0.3.0-rc.3** in that line, and Node.js matching DSH's own engine range
+Requires **DeepSeek Harness 0.3.0-rc.4** in that line, and Node.js matching DSH's own engine range
 (`^24.22.3 || >=26.13.1`). There is no build step and there are no runtime dependencies.
 
 ```bash
@@ -265,9 +265,9 @@ The context meter in that chat shows no reading, and that is the truth: nothing 
 this side, so there is no prompt pressure or route capacity to report. The rest of the bar keeps working
 normally; the composer is inert (see below).
 
-Set `turnMode: false` to keep the chat untouched and run every call silently. Silent mode has one cost
-the Host imposes: approval-gated calls fail, because an approval is answered only inside an open turn
-and silent mode writes none. Leave `turnMode` at its default (true) for a profile that may need one.
+Set `turnMode: false` to record no calls. A silent turn is still opened around each burst — the Host
+answers an approval only inside an open turn — but it carries no notice, no announcement and no tool
+rows, so the chat shows no call content. Approvals and sandbox escalation keep working.
 
 ### In the app
 
@@ -437,7 +437,7 @@ like a colleague with that profile's access.
 
 Working: bearer-gated endpoint, profile Sessions with resume, turn mode, a composer that is closed for
 Relay chats, per-profile access stated to the remote agent, profile management from Settings, self
-enrollment with the shared relay, one public path per installation, per-profile exclusions, 172 tests.
+enrollment with the shared relay, one public path per installation, per-profile exclusions, 173 tests.
 
 Not built yet: the model-picker marker, and removing Archive / Fork / Rename from a Relay chat's sidebar
 menu — those are built-in `ui-workspace` contributions a plugin cannot take away.
@@ -446,7 +446,7 @@ menu — those are built-in `ui-workspace` contributions a plugin cannot take aw
 
 | | |
 |---|---|
-| DeepSeek Harness | `^0.3.0-rc.3`, declared in `engines.dsh` and verified against 0.3.0-rc.3 |
+| DeepSeek Harness | `^0.3.0-rc.4`, declared in `engines.dsh` and verified against 0.3.0-rc.4 |
 | Node.js | `^24.22.3 \|\| >=26.13.1` — the same range DSH requires; no native modules; CI runs Node 24 and 26 |
 | Platform | Windows, macOS and Linux; CI runs Windows. The plugin supervises the optional public transport's bridge as a child process, using Node's built-in WebSocket |
 | Runtime dependencies | none, and no build step |

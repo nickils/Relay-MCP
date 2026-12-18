@@ -1,5 +1,35 @@
 # Changelog
 
+## 1.0.7
+
+- **DSH 0.3.0-rc.4 support.** `engines.dsh` is `^0.3.0-rc.4`, the compatibility table names rc.4, and
+  every surface this plugin calls was rechecked against the rc.4 sources. The rc.3→rc.4 delta was
+  small: `bash`'s `description` is optional in the execution schema (still required in the
+  model-facing parameters), a terminal-card UI fix, rebuilt CUA Windows binaries and version strings;
+  no Host API this plugin calls changed. rc.4's upgrade-guide index has no new section.
+- **Silent mode can be approved again.** `approval.request()` refuses outside an open turn, and
+  `turnMode: false` used to write no turns, so every approval-gated call failed. Silent mode still
+  opens a turn around each burst — with no notice, no call announcement and no log coordinates, so no
+  call rows or tool output are recorded — and the approval card has the turn it needs.
+- **The 1.0.6 exclusion guard no longer reaches local turns.** `tools/pre-execute` denied excluded
+  names for every call of the Relay agent, so a local model turn in the same chat (another client, a
+  goal round) lost `ask_user_question`, `present`, `subagent`, `update_goal` and the rest, and an
+  `mcpTools: false` profile lost its MCP tools there too. The guard now applies only to the call
+  tree a relayed `ctx.tools.execute` started (its PTC program calls share the root call id); a
+  local turn's root is different and keeps the full tool set.
+- **A pre-canonical relay spelling is not a moved relay.** 1.0.6 canonicalised `publicUrl`
+  (`https://Relay.Example.com`, an explicit `:443`) but `enroll()` compared it to the stored
+  `bridge.json` string, concluded the relay moved, rotated the installation id and token, and
+  published under a new path — breaking every URL already handed to a client. Relays now compare by
+  origin and the stored spelling is rewritten canonically without rotating anything.
+- **A write after a network error is verified before it is reported as done.** The client's
+  fallback read `state` and announced success whenever that read answered, even if the write never
+  reached the Host. Create, update, remove and the MCP-tools switch now check that the state shows
+  the change and show the error otherwise.
+- **The Worker parses bridge frames once.** The 1.0.6 pong fallback `JSON.parse`d every incoming
+  frame and then `relay.receive` parsed it again; a near-limit tool result would be parsed twice in
+  the Durable Object. Only a tiny message that could be the heartbeat is parsed for the ping check.
+
 ## 1.0.6
 
 - **DSH 0.3.0-rc.3 support.** `engines.dsh` is `^0.3.0-rc.3`, the compatibility table names rc.3, and

@@ -90,6 +90,34 @@ describe('enrollment', () => {
     assert.equal(calls.length, 0, 'a second registration would rotate a working credential')
   })
 
+  it('treats a pre-canonical relay spelling as the same relay', async () => {
+    // publicUrl is canonicalised since 1.0.6. A stored bridge.json from before
+    // that (“https://Relay.Example.com” or an explicit :443) is the same relay;
+    // treating it as a move rotated the id and broke URLs clients already held.
+    for (const stored of ['https://Relay.Example.com', 'https://relay.example.com:443']) {
+      const dir = makeDir()
+      writeFileSync(join(dir, 'bridge.json'), JSON.stringify({
+        worker: stored,
+        bridgeToken: 'already-here-0123456789abcdef',
+        installId: 'OldInstallId12',
+        localUrl: 'http://127.0.0.1:53090',
+      }))
+      const { fetchImpl, calls } = relay()
+      const result = await enroll({
+        endpointDir: dir,
+        publicUrl: 'https://relay.example.com',
+        localUrl: 'http://127.0.0.1:53090',
+        log: quiet,
+        fetchImpl,
+      })
+      assert.deepEqual(result, { installId: 'OldInstallId12' }, stored)
+      assert.equal(calls.length, 0, stored)
+      const bridge = JSON.parse(readFileSync(join(dir, 'bridge.json'), 'utf8'))
+      assert.equal(bridge.worker, 'https://relay.example.com', 'the stored spelling is rewritten canonically')
+      assert.equal(bridge.bridgeToken, 'already-here-0123456789abcdef', 'the token is not rotated')
+    }
+  })
+
   it('keeps the id stored beside the token even when relay-install.json is gone', async () => {
     // bridge.json carries the complete credential since 1.0.6. Losing the older
     // copy must not turn into a re-enrollment, and the copy is written back.

@@ -319,21 +319,35 @@ describe('turn mode', () => {
   it('denies an excluded tool from inside a PTC program before it runs', async () => {
     // Under a PTC root ctx.tools.getAll(agent) is only run_code; the program's
     // bindings never pass through offers() as top-level names. The pre-execute
-    // guard is what enforces the floor and the MCP switch there.
+    // guard enforces the floor and the MCP switch there — for the call tree a
+    // remote tools/call started, not for a local model turn in the same chat.
     const { ctx, state, agent } = turnStub()
+    let during
+    let local
+    ctx.tools.execute = async (input) => {
+      const guard = state.listeners.get('tools/pre-execute')?.[0]
+      assert.equal(typeof guard, 'function')
+      const rootCallId = input.calls[0].id
+      let nextCalled = false
+      const denied = guard({ agent, name: 'subagent', rootCallId }, async () => {
+        nextCalled = true
+        return { kind: 'allow' }
+      })
+      const mcp = guard({ agent, name: 'mcp__notion__search', rootCallId }, async () => ({ kind: 'allow' }))
+      const allowed = await guard({ agent, name: 'pwsh', rootCallId }, async () => ({ kind: 'allow' }))
+      during = { denied, nextCalled, mcp, allowed }
+      // A local turn in the same chat is a different root call, not relay-started.
+      local = await guard({ agent, name: 'subagent', rootCallId: 'local-root' }, async () => ({ kind: 'allow' }))
+      return { results: [{ result: { isError: false, result: 'ran' } }] }
+    }
     const profile = createProfileHarness(ctx, { profileId: 'main', cwd: 'C:\\work\\main', mcpTools: false })
-    await profile.listTools()
-    const guard = state.listeners.get('tools/pre-execute')?.[0]
-    assert.equal(typeof guard, 'function')
-    let nextCalled = false
-    const decision = guard({ agent, name: 'subagent' }, async () => { nextCalled = true; return { kind: 'allow' } })
-    assert.equal(decision.kind, 'deny')
-    assert.match(decision.reason, /not offered/)
-    assert.equal(nextCalled, false, 'the call must not reach the registry')
-    const mcp = guard({ agent, name: 'mcp__notion__search' }, async () => ({ kind: 'allow' }))
-    assert.equal(mcp.kind, 'deny', 'mcpTools:false also covers program bindings')
-    const allowed = await guard({ agent, name: 'pwsh' }, async () => ({ kind: 'allow' }))
-    assert.equal(allowed.kind, 'allow')
+    await profile.callTool('pwsh', { command: 'echo hi' }, undefined)
+    assert.equal(during.denied.kind, 'deny')
+    assert.match(during.denied.reason, /not offered/)
+    assert.equal(during.nextCalled, false, 'the call must not reach the registry')
+    assert.equal(during.mcp.kind, 'deny', 'mcpTools:false also covers program bindings')
+    assert.equal(during.allowed.kind, 'allow')
+    assert.equal(local.kind, 'allow', 'a local turn keeps the profile’s full tool set')
     profile.close()
   })
 
@@ -505,12 +519,16 @@ describe('turn mode', () => {
     assert.deepEqual(state.executes[0].calls[0].arguments, '{"command":"echo hi"}')
   })
 
-  it('runs silently when turn mode is off', async () => {
+  it('opens a silent turn when turn mode is off, because approvals need one', async () => {
     const { ctx, state } = turnStub()
-    const profile = createProfileHarness(ctx, { profileId: 'main', cwd: 'C:\\work\\main', turnMode: false })
+    const profile = createProfileHarness(ctx, { profileId: 'main', cwd: 'C:\\work\\main', turnMode: false, turnIdleMs: 10_000 })
     await profile.callTool('pwsh', { command: 'echo hi' }, undefined)
-    assert.deepEqual(types(state), [])
-    assert.equal(state.executes[0].log, undefined)
+    // The Host answers approval.request() only inside an open turn, so silent
+    // mode opens one too — but writes no notice, no announcement and no call rows.
+    assert.deepEqual(types(state), ['turn/start', 'step/start'])
+    assert.equal(state.executes[0].log, undefined, 'the registry gets no log coordinates in silent mode')
+    await profile.close()
+    assert.deepEqual(types(state), ['turn/start', 'step/start', 'step/end', 'turn/end'])
   })
 
   it('names the chat after the profile, once', async () => {

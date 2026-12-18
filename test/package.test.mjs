@@ -25,8 +25,8 @@ test('the bundle patch inserts a row named after the package', async () => {
 })
 
 test('the package declares the Harness line it was verified on', () => {
-  assert.equal(manifest.engines.dsh, '^0.3.0-rc.3')
-  assert.deepEqual(manifest.dsh.compatibility.dshReleases, { '0.3.0-rc.3': 'compatible' })
+  assert.equal(manifest.engines.dsh, '^0.3.0-rc.4')
+  assert.deepEqual(manifest.dsh.compatibility.dshReleases, { '0.3.0-rc.4': 'compatible' })
   assert.equal(manifest.engines.node, '^24.22.3 || >=26.13.1', 'the Node range DSH itself requires')
   assert.equal(manifest.dsh.bundle.patch, './cordis.patch.yml')
   assert.equal(manifest.dsh.client.platform, 'web')

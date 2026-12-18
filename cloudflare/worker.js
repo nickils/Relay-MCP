@@ -494,18 +494,20 @@ export class BridgeHub {
 
   /** Hibernation-API handler: one frame from the bridge. */
   webSocketMessage(socket, message) {
-    try {
-      const frame = JSON.parse(typeof message === 'string' ? message : String(message))
-      if (frame?.kind === 'ping') {
-        // The auto-response normally answers this without waking the object.
-        // This fallback keeps the bridge's liveness heartbeat honest on a
-        // runtime without setWebSocketAutoResponse: without a pong the bridge
-        // would recycle a healthy socket every 75 s.
-        try { socket.send('{"kind":"pong"}') } catch { /* the close handler detaches */ }
-        return
+    // The auto-response normally answers a ping without waking the object. This
+    // fallback keeps the bridge's liveness heartbeat honest on a runtime without
+    // setWebSocketAutoResponse: without a pong it would recycle a healthy
+    // socket every 75 s. Check the tiny literal first — JSON.parsing every
+    // response here would parse a near-limit result twice (relay.receive does).
+    if (typeof message === 'string' && message.length < 32 && message.includes('"ping"')) {
+      try {
+        if (JSON.parse(message)?.kind === 'ping') {
+          try { socket.send('{"kind":"pong"}') } catch { /* the close handler detaches */ }
+          return
+        }
+      } catch {
+        /* not JSON: relay.receive ignores it too */
       }
-    } catch {
-      /* not JSON: relay.receive ignores it too */
     }
     this.relay.receive(socket, message)
   }

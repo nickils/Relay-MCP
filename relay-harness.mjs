@@ -262,6 +262,8 @@ export function createProfileHarness(ctx, options) {
   let closePromise
   /** Calls are serialized: the Harness agent allows one maintenance window at a time. */
   let callQueue = Promise.resolve()
+  /** Root call ids of relay-started executions; PTC program calls share their root's id. */
+  const relayCallIds = new Set()
   const shutdown = new AbortController()
   /**
    * The burst currently being recorded into the Session log:
@@ -577,11 +579,16 @@ export function createProfileHarness(ctx, options) {
         const operation = signals.length === 1 ? signals[0] : AbortSignal.any(signals)
         const callId = `relay-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
         const argumentsJson = JSON.stringify(args ?? {})
-        let coordinates = openBurst(agent)
-        if (coordinates !== undefined) {
-          // A call is only logged when its request could be advertised first.
-          if (!announceCall(agent, coordinates, callId, name, argumentsJson)) coordinates = undefined
-        }
+        // Silent mode (turnMode: false) still opens a turn: the Host answers an
+        // approval only inside an open turn, so without one every approval-gated
+        // call failed. What stays out of the chat is the content — no notice, no
+        // announcement, and no log coordinates for the registry.
+        const coordinates = openBurst(agent)
+        const logged = turnMode && coordinates !== undefined
+          && announceCall(agent, coordinates, callId, name, argumentsJson)
+          ? coordinates
+          : undefined
+        relayCallIds.add(callId)
         try {
           const batch = await ctx.agents.withInitiator(agent, () => ctx.tools.execute({
             calls: [{ type: 'tool-call', id: callId, name, arguments: argumentsJson }],
@@ -590,7 +597,7 @@ export function createProfileHarness(ctx, options) {
             // `log` is what commits the call into the profile chat's turn. The
             // batch appends `tool/call` at dispatch and `tool/result` at commit,
             // so the chat sees the same rows the registry produced.
-            ...(coordinates === undefined ? {} : { log: coordinates }),
+            ...(logged === undefined ? {} : { log: logged }),
           }))
           const outcome = batch?.results?.[0]
           if (outcome === undefined) throw new Error(`the tool registry returned no outcome for ${name}`)
@@ -599,9 +606,10 @@ export function createProfileHarness(ctx, options) {
           // The announcement is already durable. A call that never started, or one
           // that started and never reported, would leave the log unreadable on the
           // next resume, so close it here exactly the way the loop's own repair does.
-          if (coordinates !== undefined) await closeUnfinishedCall(agent, coordinates, callId)
+          if (logged !== undefined) await closeUnfinishedCall(agent, logged, callId)
           throw error
         } finally {
+          relayCallIds.delete(callId)
           // A burst is ended by quiet, not by a single call finishing.
           scheduleIdleClose()
         }
@@ -699,10 +707,10 @@ export function createProfileHarness(ctx, options) {
   /**
    * Open the recorded turn for this call, or join the burst already open.
    * Returns the `log` coordinates to pass to `ctx.tools.execute`, or undefined
-   * when this call must stay out of the log.
+   * when no turn could be opened. With `turnMode: false` the turn opens for the
+   * Host's approval plumbing but the caller records nothing in it.
    */
   function openBurst(agent) {
-    if (!turnMode) return undefined
     const session = agent?.session
     if (typeof session?.append !== 'function' || typeof ctx.agents?.turnBoundaryOf !== 'function') {
       // No readable session (an older Host, or a test double): run silently
@@ -728,14 +736,16 @@ export function createProfileHarness(ctx, options) {
       const step = 1
       record(agent, 'turn/start', { turn })
       opened = turn
-      // The turn opens with a notice naming it: the remote agent is not a human
-      // prompt, and a bare tool list gives the reader nothing to orient by.
-      record(agent, 'user/message', {
-        id: `relay-turn-${turn}`,
-        role: 'user',
-        source: { kind: 'relay', form: 'notice', summary: noticeFor(turn) },
-        content: [{ type: 'text', text: noticeFor(turn) }],
-      }, { surfaceOp: 'append' })
+      if (turnMode) {
+        // The turn opens with a notice naming it: the remote agent is not a human
+        // prompt, and a bare tool list gives the reader nothing to orient by.
+        record(agent, 'user/message', {
+          id: `relay-turn-${turn}`,
+          role: 'user',
+          source: { kind: 'relay', form: 'notice', summary: noticeFor(turn) },
+          content: [{ type: 'text', text: noticeFor(turn) }],
+        }, { surfaceOp: 'append' })
+      }
       record(agent, 'step/start', { turn, step })
       burst = { agent, turn, step, timer: undefined }
       syncTurnCounter(agent, turn)
@@ -829,7 +839,11 @@ export function createProfileHarness(ctx, options) {
         finishBurst(true)
       })
       ctx.on('tools/pre-execute', (exec, next) => {
-        if (exec?.agent === live && typeof exec.name === 'string' && !offers(exec.name)) {
+        // Only the call tree a remote tools/call started: a local model turn in
+        // the same chat (another client, a goal round) keeps the profile's full
+        // tool set. rootCallId is shared by a PTC program's nested calls.
+        const relayed = exec?.agent === live && exec.rootCallId !== undefined && relayCallIds.has(exec.rootCallId)
+        if (relayed && typeof exec.name === 'string' && !offers(exec.name)) {
           return { kind: 'deny', reason: `tool ${JSON.stringify(exec.name)} is not offered to this Relay profile` }
         }
         return next()
