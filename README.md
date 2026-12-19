@@ -6,6 +6,7 @@
 [![DeepSeek Harness](https://img.shields.io/badge/DeepSeek%20Harness-0.3.0--rc.4-4d6bfe)](https://github.com/deepseek-ai/deepseek-harness)
 [![Engine](https://img.shields.io/badge/node-%E2%89%A524.22.3-3c873a.svg)](package.json)
 [![Listed on dsh-plugin.org](https://dsh-plugin.org/badges/listed.svg)](https://dsh-plugin.org/plugins/nickils/relay-mcp)
+[![Socket Badge](https://badge.socket.dev/npm/package/dsh-relay-mcp/1.0.7)](https://badge.socket.dev/npm/package/dsh-relay-mcp/1.0.7)
 
 **Give a remote agent your Harness's tools — not your machine's trust.** Relay exposes a DeepSeek
 Harness profile over MCP, so an agent that lives somewhere else (Claude on the web, Codex, another
